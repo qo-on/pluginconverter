@@ -4,10 +4,12 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
 import tempfile
+from uuid import UUID
 from xml.etree import ElementTree
 
 import vst3_preset
@@ -100,6 +102,93 @@ def processor_data(source):
     return data
 
 
+def has_vst3_preset(data):
+    """Return whether processor bytes begin with a VST3 preset container marker."""
+    return isinstance(data, bytes) and data[:4] == b'VST3'
+
+
+def parse_vst3_preset(data, expected_cid=None):
+    """Parse a bounded VST3 preset with component, optional controller and Info metadata."""
+    if not has_vst3_preset(data) or len(data) < 56 or len(data) > LIMIT:
+        raise ValueError('Invalid or oversized VST3 preset container')
+    magic, version, raw_cid, directory = struct.unpack_from('<4sI32sQ', data)
+    if magic != b'VST3' or version != 1 or not re.fullmatch(rb'[0-9A-Fa-f]{32}', raw_cid):
+        raise ValueError('Invalid VST3 preset header')
+    try:
+        cid = UUID(raw_cid.decode('ascii'))
+        if expected_cid is not None and UUID(str(expected_cid)) != cid:
+            raise ValueError('VST3 preset class ID does not match the selected instance')
+    except (UnicodeDecodeError, AttributeError, TypeError) as exc:
+        raise ValueError('Invalid VST3 preset class ID') from exc
+    if not cid.int:
+        raise ValueError('VST3 preset class ID must not be zero')
+    if directory < 48 or directory > len(data) - 8 or directory + 8 > LIMIT:
+        raise ValueError('VST3 preset directory is outside the container')
+    if data[directory:directory + 4] != b'List':
+        raise ValueError('Missing VST3 preset chunk directory')
+    count, = struct.unpack_from('<I', data, directory + 4)
+    if not 1 <= count <= 3 or directory + 8 + count * 20 != len(data):
+        raise ValueError('Invalid VST3 preset chunk directory length')
+
+    chunks = {}
+    ranges = []
+    empty_controller_offset = None
+    for index in range(count):
+        kind, offset, size = struct.unpack_from('<4sQQ', data, directory + 8 + index * 20)
+        if kind not in (b'Comp', b'Cont', b'Info') or kind in chunks:
+            raise ValueError('Unknown or duplicate VST3 preset chunk')
+        if offset < 48 or offset > directory or size > directory - offset:
+            raise ValueError('VST3 preset chunk exceeds its data bounds')
+        chunks[kind] = data[offset:offset + size]
+        if size:
+            ranges.append((offset, offset + size))
+        elif kind == b'Cont':
+            empty_controller_offset = offset
+        else:
+            raise ValueError('Empty VST3 component or metadata chunk')
+    if b'Comp' not in chunks:
+        raise ValueError('VST3 preset is missing its component state')
+
+    # Every byte outside the header and directory must belong to an allowed chunk.
+    cursor = 48
+    boundaries = {48}
+    for start, end in sorted(ranges):
+        if start != cursor:
+            raise ValueError('VST3 preset contains overlapping or unlisted data')
+        cursor = end
+        boundaries.add(cursor)
+    if cursor != directory:
+        raise ValueError('VST3 preset contains unlisted data before its directory')
+    if empty_controller_offset is not None and empty_controller_offset not in boundaries:
+        raise ValueError('Empty VST3 controller has an invalid offset')
+
+    metadata = {}
+    metadata_types = {}
+    if b'Info' in chunks:
+        raw = chunks[b'Info']
+        if b'<!' in raw:
+            raise ValueError('VST3 preset metadata cannot contain declarations')
+        try:
+            parser = ElementTree.XMLParser(target=ElementTree.TreeBuilder(insert_comments=True, insert_pis=True))
+            root = ElementTree.fromstring(raw, parser=parser)
+        except (ElementTree.ParseError, ValueError, LookupError) as exc:
+            raise ValueError('Invalid VST3 preset metadata XML') from exc
+        if root.tag != 'MetaInfo' or (root.text and root.text.strip()):
+            raise ValueError('Unexpected VST3 preset metadata root')
+        for attribute in root:
+            if (attribute.tag != 'Attribute' or set(attribute.attrib) != {'id', 'type', 'value'}
+                    or not attribute.attrib['id'] or attribute.attrib['id'] in metadata
+                    or not attribute.attrib['type'] or len(attribute) or attribute.text
+                    or (attribute.tail and attribute.tail.strip())):
+                raise ValueError('Invalid VST3 preset metadata attribute')
+            metadata[attribute.attrib['id']] = attribute.attrib['value']
+            metadata_types[attribute.attrib['id']] = attribute.attrib['type']
+
+    return {'cid': cid.hex.upper(), 'component': chunks[b'Comp'],
+            'controller': chunks.get(b'Cont', b''), 'metadata': metadata,
+            'metadata_types': metadata_types}
+
+
 def _streams(data):
     if data.startswith(b'FFBS'):
         if len(data) < 16 or data[4:8] != struct.pack('<I', 1):
@@ -118,9 +207,17 @@ def transfer(source, target, path):
     if set(source.fields) - {1, 2, 30, 31, 32, 50, 51, 52, 53, 54, 55, 56, 57, 58}:
         raise ValueError('Unknown wrapper fields prevent conversion')
     data = processor_data(source)
-    component, controller = _streams(data)
+    embedded = has_vst3_preset(data)
+    if embedded:
+        preset = parse_vst3_preset(data, target.identifier)
+        component, controller = preset['component'], preset['controller']
+    else:
+        component, controller = _streams(data)
     comp, cont, ids = readback(path, target.identifier, component, controller)
-    if controller:
+    if embedded:
+        if comp != component or cont != controller:
+            raise ValueError('VST3 did not return the exact embedded component and controller streams')
+    elif controller:
         if comp != component or cont != controller or comp[:-12] + cont[:-12] != data:
             raise ValueError('VST3 did not return both original state sections')
     elif comp != data and comp != data + JUCE_TRAILER and comp != data + JUCE_BYPASS_TRAILER:

@@ -94,7 +94,7 @@ class SaturnExportTests(unittest.TestCase):
             self.assertEqual(job['status'], expected)
             self.assertEqual(len(job['target_candidates']), 1)
             self.assertFalse(job['requires_manual_identity_review'])
-            self.assertEqual(job['readiness_gates']['plugin_identity']['status'], 'mapped_saturn_2')
+            self.assertEqual(job['readiness_gates']['plugin_identity']['status'], 'mapped_preset_class')
             self.assertEqual(job['readiness_gates']['state_translation']['status'], 'preset_only')
 
     def test_opt_in_embeds_verified_preset_sections_in_the_project(self):

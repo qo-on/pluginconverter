@@ -57,10 +57,22 @@ def verify(folder):
         project.write_bytes(b'FLhd\x06\0\0\0' + bytes(6) + b'FLdt' + bytes(4))
         program = root / 'windows' / 'pluginconverter' / 'pluginconverter.exe'
         with tempfile.TemporaryFile() as log, tempfile.TemporaryFile() as answers:
-            subprocess.run([program, project], cwd=root, stdin=answers, stdout=log, check=True, timeout=120)
+            answers.write(b'0\n')
+            answers.seek(0)
+            subprocess.run([program, project, project], cwd=root, stdin=answers, stdout=log, check=True, timeout=120)
             log.seek(0)
-            if b'Scanning this PC for installed plugins' not in log.read():
-                raise ValueError('Opening a project did not trigger the integrated scan')
+            text = log.read()
+            if (answers.tell() or text.count(b'Scanning this PC for installed plugins') != 2
+                    or text.count(b'No copy created') != 2 or b'Choose an action' in text):
+                raise ValueError('Dropping projects must scan each one without prompting')
+            log.seek(0)
+            log.truncate()
+            subprocess.run([program], cwd=root, stdin=answers, stdout=log, check=True, timeout=30)
+            log.seek(0)
+            text = log.read()
+            if (b'Choose an action' not in text or b'Convert CLAP and AU' not in text
+                    or b'Scanning this PC' in text or b'Saturn' in text):
+                raise ValueError('Opening the converter without a project must show the menu')
     lines = [f'{sha256(path.read_bytes()).hexdigest()}  {path.name}\n' for path in assets]
     sums.write_text(''.join(lines), encoding='ascii', newline='\n')
     print(''.join(lines))

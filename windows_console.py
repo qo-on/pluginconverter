@@ -1,4 +1,4 @@
-"""Interactive Windows entry point. Explicit commands use the regular CLI."""
+"""Convert dropped projects, show a menu on direct launch, or run an explicit CLI command."""
 
 from hashlib import sha256
 from pathlib import Path
@@ -7,6 +7,10 @@ import zipfile
 
 import pluginconverter as port
 from fl_database import default_database
+
+
+PROJECT_TYPES = {'.flp', '.fst', '.zip'}
+PROJECT_ERRORS = (OSError, ValueError, RuntimeError, zipfile.BadZipFile)
 
 
 def available_path(project, label, suffix):
@@ -23,9 +27,29 @@ def confirm(question):
     return input(question + ' [y/N] ').strip().casefold() in {'y', 'yes'}
 
 
-def guided(project):
-    if not project.is_file() or project.suffix.lower() not in {'.flp', '.fst', '.zip'}:
+def check_project(project):
+    if not project.is_file() or project.suffix.lower() not in PROJECT_TYPES:
         raise ValueError('Choose an existing FLP, FST or ZIP file.')
+
+
+def convert_project(project):
+    check_project(project)
+    print(f'{project.name}  |  Scanning this PC for installed plugins...', flush=True)
+    catalog = port.scan_local()
+    output = available_path(project, ' - VST3', project.suffix)
+    result = port.relink_project(project, catalog, output, convert=True, try_installed=True,
+                                 repair_paths=False)
+    if result['copy']:
+        print(f"Converted {result['format_changes']} to VST3. Saved {output}")
+    else:
+        print('No compatible format changes. No copy created.')
+    for skip in result['skipped']:
+        print(f"  {skip['name']} ({skip['format']}) unchanged. {skip['reason']}")
+    return result
+
+
+def guided(project, *, preview=False):
+    check_project(project)
     database = default_database()
     print('Scanning this PC for installed plugins...')
     if database:
@@ -47,7 +71,7 @@ def guided(project):
         print(f'  Native plugin absent from this database: {name}')
     if catalog['warnings']:
         print(f"Skipped or incomplete database records: {len(catalog['warnings'])}")
-    presets, recoverable, unresolved = [], {}, {}
+    unresolved = {}
     conversions = {}
     for job in plan['jobs']:
         wrapper = job.get('wrapper') or {}
@@ -58,8 +82,6 @@ def guided(project):
         name = job['source_plugin']
         action = {'already_linked': 'Already linked', 'relink_available': 'Can relink',
                   'no_name_match': 'No installed match', 'ambiguous_target': 'Multiple matches'}.get(status, job['reason'])
-        if wrapper.get('preset_export'):
-            presets.append(event)
         option = wrapper.get('conversion')
         if option:
             conversions[event] = option
@@ -67,8 +89,6 @@ def guided(project):
                       else 'Can convert to VST3 with saved preset')
         elif wrapper.get('conversion_skip_reason') and status not in ('relink_available', 'already_linked'):
             action = wrapper['conversion_skip_reason']
-        if wrapper.get('vst3_preset'):
-            recoverable[event] = name
         if wrapper.get('wrapper_version') == 12 and status not in ('relink_available', 'already_linked') and not option:
             unresolved[event] = name
         print(f"  [{event if event is not None else '?'}] {location}   {name} ({job['source_format']})   {action}")
@@ -79,6 +99,9 @@ def guided(project):
                        else option['binary_path'] if option else None)
         if destination:
             print(f"    {job['source_path']}  ->  {destination}")
+    if preview:
+        print('Review complete. No files changed.')
+        return
     print('\nOnly new copies are written. Check sound and automation in FL Studio.')
     count = plan['status_counts'].get('relink_available', 0)
     offline = {i: o for i, o in conversions.items() if o['mode'] != 'installed_vst3'}
@@ -160,19 +183,78 @@ def guided(project):
                 print('No compatible changes. No copy created.')
     else:
         print('No eligible changes selected. No project copy created.')
-    for event in presets:
-        output = available_path(project, f' - Saturn 2 ({event})', '.vstpreset')
-        if confirm(f'Export {output.name} separately?'):
-            port.export_saturn(project, None, output, event, expected_flp=details['flp_sha256'])
-            print(f'Saved {output}')
-    if recoverable and confirm(f'Export all {len(recoverable)} supported original VST3 presets separately?'):
-        directory = available_path(project, ' - VST3 presets', '')
-        directory.mkdir()
-        for event, name in recoverable.items():
-            safe = ''.join(c if c.isalnum() or c in ' -_' else '_' for c in name)[:60]
-            port.export_vst3(project, directory / f'{event} - {safe}.vstpreset', event,
-                             expected_flp=details['flp_sha256'])
-        print(f'Saved presets in {directory}')
+
+
+def export_presets(project):
+    check_project(project)
+    _, data = port.single_project(project)
+    stream = port.parse_stream(port.parse_flp_container(data))
+    directory = available_path(project, ' - VST3 presets', '')
+    count = 0
+    for record in port.flp.wrappers(stream):
+        if record.format != 'VST3' or record.version != 12:
+            continue
+        try:
+            preset, _ = port.vst3_preset.export_vst3(record)
+        except ValueError as error:
+            print(f'  Skipped event {record.event_index}. {error}')
+            continue
+        if not count:
+            directory.mkdir()
+        name = record.fields[54].decode('utf-8', 'replace')
+        safe = ''.join(c if c.isalnum() or c in ' -_' else '_' for c in name)[:60]
+        target = directory / f'{record.event_index} - {safe}.vstpreset'
+        with target.open('xb') as out:
+            out.write(preset)
+        if target.read_bytes() != preset:
+            raise ValueError('Preset verification failed')
+        count += 1
+    print(f'Saved {count} presets in {directory}' if count else 'No exportable VST3 presets in this project.')
+
+
+def repair_project(project):
+    check_project(project)
+    print('Scanning this PC for installed plugins...', flush=True)
+    output = available_path(project, ' - relinked', project.suffix)
+    receipt = port.relink_project(project, port.scan_local(), output)
+    print(f"Repaired {len(receipt['changes'])} paths. Saved {output}")
+
+
+def menu():
+    print(f'pluginconverter {port.VERSION}  |  FL Studio projects')
+    print('Drop trusted projects on the EXE to convert them directly.')
+    while True:
+        print('\n  1  Convert CLAP and AU to VST3')
+        print('  2  Review plugin matches without saving')
+        print('  3  Repair paths without changing formats')
+        print('  4  Export saved VST3 presets')
+        print('  5  Choose conversions and replacements manually')
+        print('  0  Exit\n')
+        choice = input('Choose an action [1-5, 0 to exit] ').strip().casefold()
+        if choice in {'0', 'q', 'exit', '\x1b'}:
+            return 0
+        if choice not in {'1', '2', '3', '4', '5'}:
+            print('Choose a number from 0 to 5.')
+            continue
+        if choice == '1':
+            print('Conversion can run installed VST3 plugins. Use trusted projects and plugins only.')
+        name = input('Drop or paste an FLP, FST or ZIP path. Enter goes back. ').strip().strip('"')
+        if not name or name == '\x1b':
+            continue
+        try:
+            project = Path(name).absolute()
+            if choice == '1':
+                convert_project(project)
+            elif choice == '2':
+                guided(project, preview=True)
+            elif choice == '3':
+                repair_project(project)
+            elif choice == '4':
+                export_presets(project)
+            else:
+                guided(project)
+        except PROJECT_ERRORS as error:
+            print(f'Could not finish. {error}')
 
 
 def main():
@@ -183,27 +265,24 @@ def main():
     if args == ['--licenses'] and getattr(sys, 'frozen', False):
         print((Path(__file__).parent / 'THIRD-PARTY.txt').read_text(encoding='utf-8'))
         return 0
-    dropped = len(args) == 1 and Path(args[0]).suffix.lower() in {'.flp', '.fst', '.zip'}
-    if args and not dropped:
+    if args and Path(args[0]).suffix.lower() not in PROJECT_TYPES:
         return port.main(args)
-    print(f'pluginconverter {port.VERSION}   |   FL Studio project check\n')
-    result = 0
     try:
-        name = args[0] if dropped else input('Drop an FLP, FST or ZIP here and press Enter. ').strip().strip('"')
-        if name:
-            guided(Path(name).absolute())
-    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as error:
-        print(f'Could not finish. {error}')
-        result = 2
-    except (EOFError, KeyboardInterrupt):
+        if not args:
+            return menu()
+        result = 0
+        for name in args:
+            try:
+                convert_project(Path(name).absolute())
+            except PROJECT_ERRORS as error:
+                print(f'{Path(name).name} could not be converted. {error}', file=sys.stderr)
+                result = 2
+        return result
+    except EOFError:
+        return 0
+    except KeyboardInterrupt:
         print('\nCancelled.')
         return 1
-    if sys.stdin.isatty():
-        try:
-            input('\nPress Enter to close. ')
-        except (EOFError, KeyboardInterrupt):
-            pass
-    return result
 
 
 if __name__ == '__main__':

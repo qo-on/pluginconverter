@@ -1,10 +1,12 @@
 # pluginconverter conversion architecture
 
-Version 0.3.0 uses `convert` for CLAP and Audio Unit preset transfer to VST3. `relink` repairs same-format paths. Standalone preset export leaves the original instance in place. Explicit `--replace-with` substitutions use the replacement's settings and retain the receiving slot's host fields.
+Version 0.4.0 separates Windows launch modes. A dropped FLP, FST or ZIP triggers a fresh scan and converts compatible CLAP and AU instances to VST3. This path disables same-format repairs, manual substitution, unverified embedding and preset export. Double-clicking the EXE offers those tools separately. The explicit CLI command `convert` still includes path repairs. `relink` repairs same-format paths. Standalone preset export leaves the original instance in place. Explicit `--replace-with` substitutions use the replacement's settings and retain the receiving slot's host fields.
 
 Inspection and planning can cover several FLP files in one ZIP. Relinking and preset export each require exactly one FLP, either standalone or in a ZIP.
 
-## Preset transfer in 0.3.0
+## Preset transfer in 0.4.0
+
+For generic transfers, the converter checks each saved instance against the local VST3 catalog. It can identify a class using an FL Studio database record or a VST3 bundle with suitable class and role metadata. It never uses a project-supplied path to choose the binary for readback. Recognized embedded VST3 presets carry an additional class ID. The converter checks the chunk directory and compares the saved component and controller streams with the installed plugin's response. An ambiguous identity, malformed preset, timeout or failed comparison leaves the source instance unchanged.
 
 The two offline CLAP adapters reconstruct the original saved data from the new VST3 component and controller sections before writing. Both require a matching installed class. FL Studio playback, automation and save/reopen behavior need separate verification.
 
@@ -12,7 +14,7 @@ The [Pro-Q 4 test project](https://github.com/dawhubapp/flpdiff/blob/main/tests/
 
 The [FL Studio 25 AU example](https://github.com/DutchPuma/DAWScanner/blob/6371bf3b7490bc7760b86b3e0656b0d7ee197a19/testflp/puma%20-%20ready.flp) contains five Auto-Tune Pro Audio Units with no path or vendor fields. Each field 52 matches the manufacturer, type, subtype and zero padding from the length-prefixed Apple property list in field 53. The reader checks both descriptions and extracts the [JUCE processor state](https://github.com/juce-framework/JUCE/blob/8.0.8/modules/juce_audio_plugin_client/juce_audio_plugin_client_AU_1.mm#L826-L918). In the Windows test, Auto-Tune Pro returned one of two saved version chunks. The exact-state check rejects this conversion. The separate `--embed-autotune` option keeps both chunks in the VST3 copy with the observed 113 IDs. This does not prove that the installed VST3 restores both versions.
 
-With `--try-installed`, a Windows x64 child process opens the locally indexed VST3 class, sets the source state, reads it back and enumerates the controller's parameter IDs. The process has a 20-second timeout. It runs native code with the user's privileges. The converter accepts identical processor bytes, allowing the [JUCE VST3 private trailer](https://github.com/juce-framework/JUCE/blob/8.0.8/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp#L2897-L2983) for the supported unbypassed layouts. Split FabFilter states must reproduce both streams. Failure leaves the instance unchanged. There is no automatic fallback to a default preset.
+On a Windows drop, in menu option 1 or with `--try-installed`, a Windows x64 child process opens the locally indexed VST3 class when required, sets the source state, reads it back and enumerates the controller's parameter IDs. The process has a 20-second timeout. It runs native code with the user's privileges. Use only trusted projects and plugins. The converter accepts identical processor bytes, allowing the [JUCE VST3 private trailer](https://github.com/juce-framework/JUCE/blob/8.0.8/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp#L2897-L2983) for the supported unbypassed layouts. Split FabFilter states must reproduce both streams. Failure leaves the instance unchanged. There is no automatic fallback to a default preset.
 
 ## Windows test with path relinking only
 

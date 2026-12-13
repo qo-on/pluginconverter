@@ -3,6 +3,7 @@
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -71,8 +72,8 @@ def check(program):
         report = json.loads(run('inspect', source))
         assert report['projects'][0]['event_stream']['recognized_wrappers'] == 2
         plan = json.loads(run('plan', source, '--targets', targets, '--to-format', 'VST3'))
-        assert plan['status_counts'] == {'relink_available': 1, 'preset_export_available': 1}
-        assert plan['jobs'][1]['experimental_saturn_target'] == plugins[1]['binary_path']
+        assert plan['status_counts'] == {'relink_available': 1, 'conversion_available': 1}
+        assert plan['jobs'][1]['target_candidates'][0]['binary_path'] == plugins[1]['binary_path']
 
         preset = root / 'Saturn 2.vstpreset'
         receipt = json.loads(run('export-saturn', source, '-o', preset))
@@ -111,6 +112,34 @@ def check(program):
         with zipfile.ZipFile(copy) as archive:
             assert archive.read('samples/\u97f3.wav') == bytes(range(256))
             assert values in archive.read('song.flp')
+        if program.suffix.lower() == '.exe':
+            # A synthetic bundle is sufficient for the built-in conversion. Never load native code here.
+            folder = root / 'Fixtures' / 'Effect.vst3' / 'Contents' / 'Resources'
+            folder.mkdir(parents=True)
+            metadata = {'Factory Info': {'Vendor': 'FabFilter'}, 'Classes': [
+                {'Name': 'Saturn 2', 'CID': plugins[1]['plugin_id'], 'Category': 'Audio Module Class',
+                 'Sub Categories': ['Fx']}]}
+            (folder / 'moduleinfo.json').write_text(json.dumps(metadata), encoding='utf-8')
+            with tempfile.TemporaryFile() as log, tempfile.TemporaryFile() as answers:
+                answers.write(b'no input expected\n')
+                answers.seek(0)
+                subprocess.run([*command, source], cwd=root, stdin=answers, stdout=log, timeout=90,
+                               env=dict(os.environ, VST3_PATH=str(root / 'Fixtures')), check=True)
+                log.seek(0)
+                text = log.read()
+                assert answers.tell() == 0 and b'Choose an action' not in text and b'Export ' not in text
+            dropped = root / 'Test project - VST3.zip'
+            if dropped.exists():
+                first, second = json.loads(run('inspect', dropped))['projects'][0]['references']
+                assert first['path'] == VST3[55].decode() and first['format'] == 'VST3'
+                assert second['format'] == 'VST3' and second['path'] == str(folder.parents[1])
+                with zipfile.ZipFile(dropped) as archive:
+                    assert values in archive.read('song.flp')
+                    assert archive.read('samples/\u97f3.wav') == bytes(range(256))
+            else:
+                # A real installation on the build computer can make this test class ambiguous.
+                assert b'Multiple matching VST3' in text, text
+            assert source.read_bytes() == original
     print(f'{program.name} passed release checks')
 
 

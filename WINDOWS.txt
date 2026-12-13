@@ -1,28 +1,38 @@
-pluginconverter 0.3.0 preview for Windows x64
+pluginconverter 0.4.0 preview for Windows x64
 
-Extract the entire ZIP. Keep the _internal folder beside pluginconverter.exe.
+Extract the full ZIP. Keep _internal beside pluginconverter.exe.
 
-pluginconverter.exe
+Drop one or more .flp, .fst or .zip files onto the EXE. It handles each
+file separately and scans a fresh local plugin catalog for each one. It
+converts supported CLAP and AU instances without converter prompts and
+saves a new copy marked " - VST3" beside each source. Originals stay unchanged.
+If nothing can be converted, no output file is created.
 
-Drop an FLP, FST or zipped project onto the converter. It scans this computer
-on every run. Review each path and confirm the save prompt to create a copy.
-Enter skips optional changes. The original file stays in place.
+Direct drag-and-drop changes plugin formats only. It does not repair
+unrelated paths, export presets or fall back to an unverified filename.
+Missing, ambiguous, unverified or incompatible instances stay unchanged.
 
-If a plugin is missing, add its folder in FL Studio's plugin manager, run
-Find installed plugins and drop your project onto the converter again.
+Generic preset transfers run the matching installed VST3 to verify its
+processor-state readback. This executes plugin code. Only use projects and
+plugin installations you trust.
 
-Answer Y to convert supported Saturn 2 and Pro-Q 4 CLAP presets to VST3.
-For other compatible CLAP and AU presets you can test the installed VST3.
-This runs plugin code. Only approve it for trusted projects and plugins.
-The Windows package includes its runtime. Each installed plugin test uses
-a fresh writable temporary folder. No separate Python installation is needed.
-The converter skips instances when the preset test fails. Experimental
-Auto-Tune Pro AU embedding skips this check. The VST3 may ignore settings
-from a newer version. A manual replacement FST supplies its own settings.
+Double-click pluginconverter.exe to open the numbered menu:
 
-Check routing, automation, missing plugins and playback in FL Studio. The
-preview cannot validate an entire mix. Only open trusted projects and use
-plugins you trust. No plugin or FL Studio installation is bundled.
+  1  Convert supported CLAP and AU instances to VST3
+  2  Preview plugin matches. Does not launch plugins or change files
+  3  Repair matching plugin paths without changing formats
+  4  Export saved VST3 presets
+  5  Choose conversions or replacements manually
 
-For command-line options, open PowerShell here and run .\pluginconverter.exe --help
-Third-party runtime notices are included in THIRD-PARTY.txt.
+Press 0 to exit.
+
+Generic matching uses VST3 moduleinfo.json metadata or a matching identity
+in FL Studio's Installed database, plus one local VST3 candidate. The VST3
+must return compatible processor state. A matching name alone is insufficient.
+
+The CLI convert command remains available. Unlike drag-and-drop, it can
+also repair exact matching VST3 and VST2 paths. For options, open PowerShell
+here and run .\pluginconverter.exe --help.
+
+Check the converted copy in FL Studio. Review sound, automation, routing
+and save/reopen behavior. No plugins or FL Studio are included.

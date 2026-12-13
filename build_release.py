@@ -19,7 +19,7 @@ EXTRAS = ('README.md', 'README.ru.md', 'CONVERSION-ARCHITECTURE.md', 'build_rele
 TESTS = ('test_fl_database', 'test_flp_events', 'test_inspection_paths', 'test_package_copy',
          'test_platform_paths', 'test_pluginconverter', 'test_relink', 'test_saturn_preset', 'test_wrapper_metadata',
          'test_guided', 'test_native_fl', 'test_vst3_preset', 'test_mixed', 'test_transfer', 'test_convert',
-         'test_pro_q')
+         'test_pro_q', 'test_generic_matching')
 
 
 def build_archive(path, members):

@@ -23,6 +23,11 @@ SOURCE = {k: v for k, v in CLAP.items() if k != 901} | HOST | {53: bytes(4) + RA
 TARGET = {k: v for k, v in VST3.items() if k not in (53, 901)} | {54: b'Acme Echo'}
 FF_PARAMS = struct.pack('<4sII2f', b'FFBS', 1, 2, 0.25, -0.75)
 FF_META = struct.pack('<4sII', b'FS2a', 3, 4) + b'Test'
+CONTAINER_COMP = b'container processor state\0\xff'
+CONTAINER_CONT = b'container controller state\0'
+CONTAINER_INFO = (b'<?xml version="1.0" encoding="UTF-8"?>'
+                  b'<MetaInfo><Attribute id="PlugInName" type="string" value="Acme Echo"/>'
+                  b'<Attribute id="PlugInVendor" type="string" value="Acme"/></MetaInfo>')
 
 
 def record(fields):
@@ -35,6 +40,22 @@ def record(fields):
 
 def frames(*parts):
     return b''.join(struct.pack('<I', len(part)) + part for part in parts)
+
+
+def preset_container(chunks=None, cid=CID.replace('-', ''), version=1, trailing=b''):
+    chunks = chunks if chunks is not None else [(b'Comp', CONTAINER_COMP),
+                                                (b'Cont', CONTAINER_CONT),
+                                                (b'Info', CONTAINER_INFO)]
+    offset = 48
+    body = bytearray()
+    entries = []
+    for kind, data in chunks:
+        entries.append(struct.pack('<4sQQ', kind, offset, len(data)))
+        body.extend(data)
+        offset += len(data)
+    directory = offset
+    listing = b'List' + struct.pack('<I', len(entries)) + b''.join(entries)
+    return struct.pack('<4sI32sQ', b'VST3', version, cid.encode('ascii'), directory) + body + listing + trailing
 
 
 class WorkerTests(unittest.TestCase):
@@ -175,6 +196,109 @@ class TransferTests(unittest.TestCase):
             self.readback.return_value = *changed, [1, 2]
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 transfer.transfer(source, self.target, PATH)
+
+    def test_self_contained_vst3_preset_matches_cid_and_exact_streams(self):
+        container = preset_container()
+        parsed = transfer.parse_vst3_preset(container, CID)
+        self.assertEqual(parsed, {'cid': CID.replace('-', ''), 'component': CONTAINER_COMP,
+                                  'controller': CONTAINER_CONT,
+                                  'metadata': {'PlugInName': 'Acme Echo', 'PlugInVendor': 'Acme'},
+                                  'metadata_types': {'PlugInName': 'string', 'PlugInVendor': 'string'}})
+        self.assertTrue(transfer.has_vst3_preset(container))
+        source = record(SOURCE | {53: bytes(4) + container})
+        self.readback.return_value = CONTAINER_COMP, CONTAINER_CONT, [1, 2]
+        fields, receipt = transfer.transfer(source, self.target, PATH)
+        self.readback.assert_called_once_with(PATH, CID, CONTAINER_COMP, CONTAINER_CONT)
+        self.assertEqual(transfer.vst3_preset._sections(fields[53])[:2],
+                         (CONTAINER_COMP, CONTAINER_CONT))
+        self.assertEqual(receipt['verification'], 'installed_vst3_state_readback')
+
+    def test_vst3_preset_rejects_wrong_target_and_invalid_header_or_cid(self):
+        valid = preset_container()
+        cases = (
+            (preset_container(cid='0' * 32), CID),
+            (preset_container(cid='Z' * 32), None),
+            (preset_container(version=2), None),
+            (valid[:47], None),
+            (b'other' + valid[5:], None),
+        )
+        for container, expected in cases:
+            with self.subTest(prefix=container[:8], cid=container[8:40]), self.assertRaises(ValueError):
+                transfer.parse_vst3_preset(container, expected)
+        with self.assertRaisesRegex(ValueError, 'class ID'):
+            transfer.parse_vst3_preset(valid, 'FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF')
+        with self.assertRaises(ValueError):
+            transfer.parse_vst3_preset(valid, 'not a class ID')
+
+    def test_vst3_preset_rejects_unknown_program_duplicate_and_missing_chunks(self):
+        for chunks in (
+                [(b'Comp', CONTAINER_COMP), (b'Prog', b'hidden program state')],
+                [(b'Comp', CONTAINER_COMP), (b'Other', b'unknown contents')],
+                [(b'Comp', CONTAINER_COMP), (b'Comp', b'duplicate component')],
+                [(b'Cont', CONTAINER_CONT)],
+                [(b'Comp', b'')],
+                [(b'Comp', CONTAINER_COMP), (b'Meta', b'')]):
+            container = preset_container(chunks=chunks)
+            with self.subTest(chunks=chunks), self.assertRaises(ValueError):
+                transfer.parse_vst3_preset(container)
+
+    def test_vst3_preset_rejects_overlaps_gaps_bad_bounds_and_trailing_bytes(self):
+        valid = preset_container()
+        directory, = struct.unpack_from('<Q', valid, 40)
+        entries = directory + 8
+        invalid = []
+        changed = bytearray(valid)
+        struct.pack_into('<Q', changed, entries + 20 + 4, 48)  # Cont overlaps Comp.
+        invalid.append(bytes(changed))
+        changed = bytearray(valid)
+        struct.pack_into('<Q', changed, entries + 20 + 4, 48 + len(CONTAINER_COMP) + 1)
+        invalid.append(bytes(changed))
+        changed = bytearray(valid)
+        struct.pack_into('<Q', changed, entries + 4, directory + 1)  # Chunk begins past the directory.
+        invalid.append(bytes(changed))
+        changed = bytearray(valid)
+        struct.pack_into('<Q', changed, 40, len(valid) - 4)  # Truncated directory.
+        invalid.append(bytes(changed))
+        invalid.append(valid + b'unlisted trailing data')
+        for container in invalid:
+            with self.subTest(container=container[-24:]), self.assertRaises(ValueError):
+                transfer.parse_vst3_preset(container)
+
+    def test_vst3_preset_metadata_must_be_well_formed_and_state_free(self):
+        for metadata in (b'<MetaInfo><Attribute>', b'<!DOCTYPE x><MetaInfo/>',
+                         b'<Other/>', b'<MetaInfo><State>hidden</State></MetaInfo>',
+                         b'<MetaInfo><Attribute id="x" type="string" value="1"/>'
+                         b'<Attribute id="x" type="string" value="2"/></MetaInfo>',
+                         b'<MetaInfo><Attribute id="x" value="1"/></MetaInfo>',
+                         b'<MetaInfo><Attribute id="x" type="string" value="1">hidden</Attribute></MetaInfo>'):
+            container = preset_container([(b'Comp', CONTAINER_COMP), (b'Info', metadata)])
+            with self.subTest(metadata=metadata), self.assertRaises(ValueError):
+                transfer.parse_vst3_preset(container)
+
+    def test_vst3_preset_allows_absent_or_empty_controller(self):
+        for chunks in ([(b'Comp', CONTAINER_COMP)],
+                       [(b'Comp', CONTAINER_COMP), (b'Cont', b'')]):
+            parsed = transfer.parse_vst3_preset(preset_container(chunks=chunks))
+            self.assertEqual(parsed['component'], CONTAINER_COMP)
+            self.assertEqual(parsed['controller'], b'')
+
+    def test_embedded_vst3_readback_requires_exact_component_and_controller(self):
+        source = record(SOURCE | {53: bytes(4) + preset_container()})
+        for returned in ((CONTAINER_COMP + transfer.JUCE_TRAILER, CONTAINER_CONT, [1]),
+                         (CONTAINER_COMP, CONTAINER_CONT + b'changed', [1]),
+                         (CONTAINER_COMP, b'', [1])):
+            self.readback.return_value = returned
+            with self.subTest(returned=returned), self.assertRaisesRegex(ValueError, 'exact embedded'):
+                transfer.transfer(source, self.target, PATH)
+
+    def test_malformed_embedded_container_never_falls_back_to_raw_transfer(self):
+        for container in (b'VST3', preset_container(version=99),
+                          preset_container(chunks=[(b'Comp', CONTAINER_COMP), (b'Prog', b'hidden')])):
+            self.readback.reset_mock()
+            source = record(SOURCE | {53: bytes(4) + container})
+            with self.subTest(container=container[:16]), self.assertRaises(ValueError):
+                transfer.transfer(source, self.target, PATH)
+            self.readback.assert_not_called()
 
     def test_malformed_ffbs_cannot_fall_back_to_raw_transfer(self):
         for data in (b'FFBS', b'FFBS' + struct.pack('<II', 2, 2) + FF_META,

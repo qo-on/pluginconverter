@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 preview
+
+- Dropping one or more trusted projects on the Windows EXE scans each project and converts compatible CLAP and AU instances to VST3 without prompts. Only format changes create a copy. Other paths and presets stay untouched.
+- Double-clicking the EXE opens a numbered menu for conversion, read-only review, path repair, VST3 preset export and manual replacements.
+- Added VST3 bundle metadata as an identity source and support for embedded VST3 preset containers. Automatic conversion runs matched local plugins when needed and skips incompatible readbacks.
+- Removed plugin-specific export prompts from project review and unified the VST3 conversion plan.
+
 ## 0.3.0 preview
 
 - Combined Windows plugin detection and project conversion into one executable. Every project triggers a fresh local scan.

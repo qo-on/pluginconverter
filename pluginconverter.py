@@ -27,7 +27,7 @@ import saturn_preset
 import vst3_preset
 
 
-VERSION = '0.3.0'
+VERSION = '0.4.0'
 EXACT = {'VST3': 'exact_vst3_guid', 'VST2': 'exact_vst2_id', 'CLAP': 'exact_clap_id'}
 PLUGIN_SUFFIXES = ("vst3", "component", "aaxplugin", "clap", "vst", "aax", "lv2", "dll", "so")
 PATH_RE = re.compile(
@@ -185,7 +185,7 @@ def summarize_path_references(references: list[PluginReference]) -> dict[str, ob
 
 
 def normalized_name(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", value.casefold())
+    return ''.join(c for c in value.casefold() if c.isalnum())
 
 
 def catalog_guid(target):
@@ -252,7 +252,7 @@ def target_candidates(reference: PluginReference, catalog: dict[str, object], wr
         elif mapped_guid and identifier and target_format.upper() == 'VST3':
             if identifier != mapped_guid:
                 continue
-            identity = 'mapped_saturn_2'
+            identity = 'mapped_preset_class'
         elif not source_name or source_name not in canonical_names:
             continue
         candidates.append(
@@ -270,9 +270,9 @@ def target_candidates(reference: PluginReference, catalog: dict[str, object], wr
             }
         )
     strong = {item['format'].upper() for item in candidates
-              if item['identity_match'] in (*EXACT.values(), 'mapped_saturn_2')}
+              if item['identity_match'] in (*EXACT.values(), 'mapped_preset_class')}
     return [item for item in candidates if item['format'].upper() not in strong
-            or item['identity_match'] in (*EXACT.values(), 'mapped_saturn_2')]
+            or item['identity_match'] in (*EXACT.values(), 'mapped_preset_class')]
 
 
 def project_payloads(file_path: Path) -> Iterable[tuple[str, bytes]]:
@@ -388,7 +388,8 @@ def project_report_records(
                     _, record['wrapper']['vst3_preset'] = vst3_preset.export_vst3(wrapper)
                 except ValueError as error:
                     record['wrapper']['preset_skip_reason'] = str(error)
-            if wrapper and wrapper.format == 'CLAP' and 53 in wrapper.fields:
+            if (wrapper and wrapper.format == 'CLAP' and 53 in wrapper.fields
+                    and wrapper.identifier == 'com.FabFilter.preset-discovery.Saturn.2'):
                 try:
                     _, info = saturn_preset.export_vst3(wrapper)
                 except ValueError:
@@ -518,6 +519,21 @@ def plugin_format(path: Path, allow_native_modules: bool) -> str | None:
     return formats.get(suffix)
 
 
+def _moduleinfo_role(plugin_class):
+    raw = plugin_class.get('Sub Categories', plugin_class.get('SubCategories'))
+    if isinstance(raw, str):
+        values = raw.split('|')
+    elif isinstance(raw, list):
+        values = [part for value in raw if isinstance(value, str) for part in value.split('|')]
+    else:
+        return None
+    tokens = {value.strip().casefold() for value in values if value.strip()}
+    effect, instrument = 'fx' in tokens, 'instrument' in tokens
+    if effect == instrument:
+        return None
+    return 'Effects' if effect else 'Generators'
+
+
 def parse_vst3_moduleinfo(payload: bytes) -> list[dict[str, object]]:
     try:
         data = json.loads(payload.decode("utf-8-sig"))
@@ -527,7 +543,8 @@ def parse_vst3_moduleinfo(payload: bytes) -> list[dict[str, object]]:
         return []
 
     factory = data.get("Factory Info") or data.get("FactoryInfo") or {}
-    vendor = str(factory.get("Vendor", "")) if isinstance(factory, dict) else ""
+    vendor = factory.get('Vendor') if isinstance(factory, dict) else None
+    vendor = vendor.strip() if isinstance(vendor, str) else ''
     version = str(data.get("Version", ""))
     classes = data.get("Classes", [])
     if not isinstance(classes, list):
@@ -540,16 +557,23 @@ def parse_vst3_moduleinfo(payload: bytes) -> list[dict[str, object]]:
         if plugin_class.get('Category') not in (None, 'Audio Module Class'):
             continue
         name = plugin_class.get("Name") or plugin_class.get("name")
+        name = name.strip() if isinstance(name, str) else ''
         class_id = plugin_class.get("CID") or plugin_class.get("Cid") or plugin_class.get("cid")
         if not name and not class_id:
             continue
+        guid = catalog_guid({'format': 'VST3', 'plugin_id_namespace': 'VST3 CID', 'plugin_id': class_id})
+        role = _moduleinfo_role(plugin_class)
+        verified = (plugin_class.get('Category') == 'Audio Module Class' and guid and normalized_name(name)
+                    and normalized_name(vendor) not in ('', 'unknown') and role is not None)
         identities.append(
             {
                 "name": str(name or "unknown VST3 class"),
                 "vendor": vendor,
-                "plugin_id": str(class_id) if class_id is not None else None,
+                "plugin_id": guid or (str(class_id) if class_id is not None else None),
                 "plugin_id_namespace": "VST3 CID" if class_id is not None else None,
                 "plugin_version": version or str(plugin_class.get("Version", "")),
+                "role": role,
+                "vst3_metadata_verified": bool(verified),
                 "metadata_status": "VST3 moduleinfo.json",
             }
         )
@@ -723,17 +747,39 @@ def inventory_plugins(extra_roots: list[Path] | None = None, database: Path | No
                     identity_key = catalog_guid({**identity, 'format': fmt}) or str(plugin_id or identity.get('name', ''))
                     key = f"{path_key}|{identity_key}"
                     if key in plugins_by_identity:
+                        previous = plugins_by_identity[key]
+                        if identity.get('vst3_metadata_verified') and previous.get('source_metadata'):
+                            same_class = (fmt == 'VST3' and previous.get('format') == 'VST3'
+                                          and catalog_guid(previous) == catalog_guid({**identity, 'format': fmt})
+                                          and previous.get('role') == identity.get('role')
+                                          and (not str(previous.get('vendor', '')).strip()
+                                               or normalized_name(str(previous['vendor'])) == normalized_name(str(identity['vendor']))))
+                            if same_class:
+                                previous.update(vendor=identity['vendor'], role=identity['role'],
+                                                vst3_metadata_name=identity['name'],
+                                                vst3_metadata_verified=True,
+                                                vst3_metadata_path=str(entry / 'Contents' / 'Resources' / 'moduleinfo.json'),
+                                                metadata_status='FL Studio Installed database + VST3 moduleinfo.json')
+                            else:
+                                previous['vst3_identity_conflict'] = True
+                                warnings.append(f'Conflicting FL database and VST3 moduleinfo identity: {entry}')
                         continue
+                    metadata_path = (entry / 'Contents' / 'Resources' / 'moduleinfo.json'
+                                     if fmt == 'VST3' and identity.get('vst3_metadata_verified') else None)
                     plugins_by_identity[key] = {
                         "name": identity.get("name", entry.stem),
                         "plugin_name": identity.get("name", entry.stem),
                         "vendor": identity.get("vendor") or (entry.parent.name if entry.parent != root else "unknown"),
                         "format": fmt,
+                        "role": identity.get('role'),
                         "binary_path": str(entry),
                         "binary_exists": entry.exists(),
                         "plugin_id": plugin_id,
                         "plugin_id_namespace": identity.get("plugin_id_namespace"),
                         "plugin_version": identity.get("plugin_version", ""),
+                        "vst3_metadata_verified": bool(identity.get('vst3_metadata_verified')),
+                        **({'vst3_metadata_name': identity['name']} if identity.get('vst3_metadata_verified') else {}),
+                        **({'vst3_metadata_path': str(metadata_path)} if metadata_path else {}),
                         "metadata_status": identity.get("metadata_status", "filesystem discovery only; unique plugin ID not read"),
                     }
 
@@ -786,6 +832,76 @@ def report_for(file_path: Path, catalog_path: Path | None = None, *, catalog=Non
     return report
 
 
+def _product_name_match(source, target, vendor):
+    source_name, target_name = normalized_name(str(source)), normalized_name(str(target))
+    if not source_name or not target_name:
+        return False
+    if source_name == target_name:
+        return True
+    prefix = normalized_name(str(vendor))
+    if not prefix:
+        return False
+    if source_name.startswith(prefix) and source_name[len(prefix):] == target_name:
+        return True
+    return target_name.startswith(prefix) and target_name[len(prefix):] == source_name
+
+
+def _moduleinfo_identity(item, path, guid):
+    """Revalidate a scanned VST3 CID, role and names against its local moduleinfo."""
+    role = item.get('role')
+    if role not in ('Effects', 'Generators'):
+        return None
+    bundle = Path(path)
+    module = bundle / 'Contents' / 'Resources' / 'moduleinfo.json'
+    recorded = item.get('vst3_metadata_path')
+    try:
+        if (recorded is not None and (not isinstance(recorded, str) or not recorded or '\0' in recorded
+                or os.path.normcase(str(Path(recorded).resolve(strict=True)))
+                != os.path.normcase(str(module.resolve(strict=True))))):
+            return None
+        identities = parse_vst3_moduleinfo(module.read_bytes())
+    except (OSError, RuntimeError, ValueError):
+        return None
+    matches = [identity for identity in identities
+               if identity.get('vst3_metadata_verified') is True
+               and catalog_guid({**identity, 'format': 'VST3'}) == guid]
+    if len(matches) != 1:
+        return None
+    identity = matches[0]
+    if (identity.get('role') != role or identity['name'] != item.get('vst3_metadata_name', item.get('plugin_name', item.get('name')))
+            or (str(item.get('vendor', '')).strip()
+                and normalized_name(str(identity.get('vendor', ''))) != normalized_name(str(item.get('vendor', ''))))):
+        return None
+    return identity
+
+
+def _database_vst3_target(item, guid):
+    source = item.get('source_metadata')
+    if not isinstance(source, str) or not source.casefold().endswith('.nfo'):
+        return None
+    try:
+        target = database_identity(item)
+    except (OSError, ValueError, KeyError, IndexError):
+        return None
+    if (not target or target.version != 8 or target.format != 'VST3' or target.identifier != guid
+            or (item.get('role') and target.role != item.get('role'))):
+        return None
+    target_vendor = target.fields.get(56, b'').decode('utf-8', 'replace').strip()
+    if (not target_vendor or (item.get('vendor') and normalized_name(str(item['vendor']))
+                              != normalized_name(target_vendor))):
+        return None
+    return target
+
+
+def _metadata_vst3_target(identity, path, guid):
+    kind = 7 if identity['role'] == 'Effects' else 8
+    fields = {50: struct.pack('<4I', kind, 0, 0, 0), 52: UUID(guid).bytes_le,
+              54: identity['name'].encode('utf-8'), 55: path.encode('utf-8'),
+              56: identity['vendor'].encode('utf-8')}
+    event = flp.Event(0, 0, b'', bytes((8,)))
+    return flp.Wrapper(0, event, fields, 0, path, 'VST3', guid, None)
+
+
 def local_path(candidate):
     path = candidate.get('binary_path')
     fmt = str(candidate.get('format')).upper()
@@ -809,64 +925,119 @@ def exact_target(wrapper, catalog):
     return local_path(choices[0]) if len(choices) == 1 else None
 
 
+def _catalog_names(item):
+    return tuple(str(item.get(key, '')).strip() for key in ('plugin_name', 'name', 'vst3_metadata_name')
+                 if isinstance(item.get(key), str) and item.get(key).strip())
+
+
+def _au_fourcc_matches(wrapper, guid):
+    raw = UUID(guid).bytes
+    manufacturer = wrapper.fields[52][:4][::-1]
+    subtype = wrapper.fields[52][8:12][::-1]
+    return ((guid.startswith('ABCDEF01-9182-FAEB-') and raw[8:] == manufacturer + subtype)
+            or (raw[:7] == b'VST' + subtype and manufacturer == b'VST '))
+
+
+def _au_identity_is_recognized(wrapper, guid):
+    raw = UUID(guid).bytes
+    manufacturer = wrapper.fields[52][:4][::-1]
+    return manufacturer == b'VST ' or guid.startswith('ABCDEF01-9182-FAEB-') or raw[:3] == b'VST'
+
+
 def format_option(wrapper, catalog):
-    """Find one installed destination without loading native code during review."""
+    option, _ = _resolve_format_option(wrapper, catalog)
+    return option
+
+
+def _resolve_format_option(wrapper, catalog):
+    """Find one verified installed destination without loading native code."""
     if wrapper.version != 12 or wrapper.format not in ('CLAP', 'AU'):
-        raise ValueError('Expected a saved CLAP or AU instance')
-    preset_transfer.processor_data(wrapper)
-    expected = None
-    mode = 'installed_vst3'
+        raise ValueError('Expected a supported version 12 CLAP or Audio Unit instance')
+    data = preset_transfer.processor_data(wrapper)
+    # AT81 state is versioned AU XML; reject it before any generic fallback.
+    if wrapper.format == 'AU' and wrapper.identifier == 'aumf:AT81:VST ':
+        preset_transfer.auto_tune_state(wrapper)
+    embedded = preset_transfer.parse_vst3_preset(data) if preset_transfer.has_vst3_preset(data) else None
+    mode, expected = 'installed_vst3', None
     if wrapper.format == 'CLAP' and wrapper.identifier == 'com.FabFilter.preset-discovery.Saturn.2':
         saturn_preset.vst3_wrapper_fields(wrapper, 'check.vst3')
-        expected = str(UUID(saturn_preset.SATURN_CID.decode())).upper()
-        mode = 'saturn_2'
+        expected, mode = str(UUID(saturn_preset.SATURN_CID.decode())).upper(), 'saturn_2'
     elif wrapper.format == 'CLAP' and wrapper.identifier == 'com.FabFilter.Pro-Q.4':
         preset_transfer.pro_q_fields(wrapper, 'check.vst3')
-        expected = preset_transfer.PRO_Q_CID
-        mode = 'pro_q_4'
+        expected, mode = preset_transfer.PRO_Q_CID, 'pro_q_4'
+
+    if expected:
+        matches = []
+        for item in catalog.get('plugins', []):
+            if not isinstance(item, dict) or catalog_guid(item) != expected or not local_path(item):
+                continue
+            if item.get('vst3_identity_conflict') or (item.get('role') and item['role'] != wrapper.role):
+                continue
+            matches.append(item)
+        if len(matches) != 1:
+            raise ValueError('Multiple matching VST3 installations' if matches else 'No matching installed VST3 class')
+        item = matches[0]
+        return {'mode': mode, 'binary_path': item['binary_path'], 'cid': expected, 'format': 'VST3'}, None
+
+    if set(wrapper.fields) - {1, 2, 30, 31, 32, 50, 51, 52, 53, 54, 55, 56, 57, 58}:
+        raise ValueError('Unknown wrapper fields prevent conversion')
+    source_name = wrapper.fields.get(54, b'').decode('utf-8', 'replace').strip()
+    source_vendor = wrapper.fields.get(56, b'').decode('utf-8', 'replace').strip()
+    if not source_name or 'shell' in normalized_name(source_name):
+        raise ValueError('Missing or ambiguous source product name')
+    if wrapper.format == 'CLAP' and normalized_name(source_vendor) in ('', 'unknown'):
+        raise ValueError('CLAP conversion requires a verified source vendor')
+
     candidates = []
-    vendor = wrapper.fields.get(56, b'').decode('utf-8').strip().casefold()
-    name = wrapper.fields[54].decode('utf-8').strip().casefold()
-    for item in catalog['plugins']:
-        if not isinstance(item, dict) or (item.get('role') and item['role'] != wrapper.role):
+    for item in catalog.get('plugins', []):
+        if not isinstance(item, dict) or item.get('vst3_identity_conflict'):
             continue
         guid = catalog_guid(item)
-        if not guid or not local_path(item):
+        if not guid or item.get('role') != wrapper.role:
             continue
-        if expected:
-            if guid != expected:
+        if embedded and UUID(guid).hex.upper() != embedded['cid']:
+            continue
+        vendor = str(item.get('vendor', '')).strip()
+        names = _catalog_names(item)
+        product_match = any(_product_name_match(source_name, name, source_vendor or vendor) for name in names)
+        if source_vendor and normalized_name(vendor) != normalized_name(source_vendor):
+            continue
+        fourcc_match = wrapper.format == 'AU' and _au_fourcc_matches(wrapper, guid)
+        if wrapper.format == 'AU' and not fourcc_match and not embedded:
+            if _au_identity_is_recognized(wrapper, guid) or normalized_name(source_vendor) in ('', 'unknown'):
                 continue
-        else:
-            if (not name or 'shell' in name or not item.get('source_metadata') or item.get('role') != wrapper.role):
-                continue
-            if wrapper.format == 'AU':
-                raw = UUID(guid).bytes
-                manufacturer, subtype = wrapper.fields[52][:4][::-1], wrapper.fields[52][8:12][::-1]
-                if not ((guid.startswith('ABCDEF01-9182-FAEB-') and raw[8:] == manufacturer + subtype)
-                        or (raw[:7] == b'VST' + subtype and manufacturer == b'VST ')):
-                    continue
-            elif not vendor or vendor == 'unknown' or str(item.get('vendor', '')).strip().casefold() != vendor:
-                continue
-            product = str(item.get('plugin_name') or item.get('name', '')).strip().casefold()
-            if not product or (name != product and name != vendor + ' ' + product and product != vendor + ' ' + name):
-                if wrapper.format != 'AU':
-                    continue
-                stub = database_identity(item)
-                if not stub or stub.fields[54].decode('utf-8').strip().casefold() != name:
-                    continue
-        candidates.append(item)
+        # An exact AU code or embedded class can also match a verified FL stub's product alias.
+        if not (product_match or fourcc_match or embedded):
+            continue
+        path = local_path(item)
+        if not path:
+            continue
+        metadata = _moduleinfo_identity(item, path, guid)
+        if item.get('vst3_metadata_verified') and not metadata:
+            continue
+        target = _database_vst3_target(item, guid)
+        if target is None and metadata:
+            target = _metadata_vst3_target(metadata, path, guid)
+        if target is None or target.role != wrapper.role:
+            continue
+        target_name = target.fields[54].decode('utf-8', 'replace').strip()
+        target_vendor = target.fields.get(56, b'').decode('utf-8', 'replace').strip()
+        if not product_match and not _product_name_match(source_name, target_name, target_vendor):
+            continue
+        if source_vendor and normalized_name(source_vendor) != normalized_name(target_vendor):
+            continue
+        if normalized_name(target_vendor) in ('', 'unknown'):
+            continue
+        candidates.append((item, target, metadata))
     if len(candidates) != 1:
-        raise ValueError('Multiple matching VST3 installations' if candidates else 'No matching installed VST3 class')
-    item = candidates[0]
-    if not expected:
-        stub = database_identity(item)
-        if not stub or stub.identifier != catalog_guid(item) or stub.version != 8:
-            raise ValueError('FL Studio database does not confirm the VST3 identity')
-    option = {'mode': mode, 'binary_path': item['binary_path'], 'cid': catalog_guid(item), 'format': 'VST3'}
+        raise ValueError('Multiple matching VST3 installations' if candidates else 'No verified matching installed VST3 class')
+    item, target, metadata = candidates[0]
+    option = {'mode': mode, 'binary_path': item['binary_path'], 'cid': catalog_guid(item), 'format': 'VST3',
+              'identity_source': 'vst3_moduleinfo' if metadata else 'fl_database_stub'}
     if wrapper.format == 'AU' and option['cid'] == preset_transfer.AUTO_TUNE_CID:
         preset_transfer.auto_tune_state(wrapper)
         option['can_embed_auto_tune'] = True
-    return option
+    return option, target
 
 
 def convert_instance(wrapper, option, catalog, allow_native, embed_auto_tune):
@@ -875,14 +1046,12 @@ def convert_instance(wrapper, option, catalog, allow_native, embed_auto_tune):
         embed = embed_auto_tune and option.get('can_embed_auto_tune')
         if not allow_native and not embed:
             raise ValueError('Requires permission to test the installed VST3 with --try-installed')
-        item, = [item for item in catalog['plugins'] if isinstance(item, dict)
-                 and catalog_guid(item) == option['cid'] and local_path(item) == path]
-        stub = database_identity(item)
-        if not stub or stub.identifier != option['cid'] or stub.version != 8:
+        current, target = _resolve_format_option(wrapper, catalog)
+        if current != option or not target:
             raise ValueError('The local VST3 identity changed')
         if embed:
-            return preset_transfer.embed_auto_tune(wrapper, stub, path)
-        return preset_transfer.transfer(wrapper, stub, path)
+            return preset_transfer.embed_auto_tune(wrapper, target, path)
+        return preset_transfer.transfer(wrapper, target, path)
     adapter = saturn_preset.vst3_wrapper_fields if option['mode'] == 'saturn_2' else preset_transfer.pro_q_fields
     fields = adapter(wrapper, path)
     comp, cont, count = vst3_preset._sections(fields[53])
@@ -980,7 +1149,8 @@ def checked_template(path, catalog):
 
 def relink_project(source: Path, targets: Path | dict, output: Path, *, expected_flp=None,
                    convert_saturn=False, templates=None, confirmed_paths=None, template_hashes=None,
-                   convert=False, try_installed=False, reviewed=None, embed_auto_tune=False):
+                   convert=False, try_installed=False, reviewed=None, embed_auto_tune=False,
+                   repair_paths=True):
     from package_copy import write_project_copy
 
     templates = templates or {}
@@ -1019,7 +1189,8 @@ def relink_project(source: Path, targets: Path | dict, output: Path, *, expected
                     raise ValueError('Conversion was not selected or the destination changed')
                 fields, proof = convert_instance(wrapper, option, catalog, try_installed, embed_auto_tune)
             except (ValueError, OSError) as error:
-                skipped.append({'event_index': wrapper.event_index, 'reason': str(error)})
+                skipped.append({'event_index': wrapper.event_index, 'reason': str(error),
+                                'name': wrapper.fields[54].decode('utf-8', 'replace'), 'format': wrapper.format})
                 continue
             replacements[wrapper.event_index] = fields
             format_changes += 1
@@ -1054,7 +1225,7 @@ def relink_project(source: Path, targets: Path | dict, output: Path, *, expected
             _, info = saturn_preset.export_vst3(wrapper)
             reference = PluginReference(entry, wrapper.offset, wrapper.path, '', 'CLAP', platform_for_path(wrapper.path))
             matches = [c for c in target_candidates(reference, catalog, wrapper, info) if c['format'].upper() == 'VST3']
-            if len(matches) != 1 or matches[0]['identity_match'] != 'mapped_saturn_2':
+            if len(matches) != 1 or matches[0]['identity_match'] != 'mapped_preset_class':
                 raise ValueError('Saturn conversion requires one matching VST3 class in the catalog')
             destination = local_path(matches[0])
             if not destination:
@@ -1065,6 +1236,8 @@ def relink_project(source: Path, targets: Path | dict, output: Path, *, expected
             edits.append({'event_index': wrapper.event_index, 'from': wrapper.path, 'to': destination,
                           'operation': 'experimental_saturn_clap_to_vst3', 'parameter_sha256': info['parameter_sha256'],
                           'target_cid': info['vst3_cid'], 'automation': 'unchanged, mapping unverified'})
+            continue
+        if not repair_paths:
             continue
         if wrapper.event_index in confirmed_paths:
             destination = filename_candidate(wrapper, catalog)
@@ -1124,9 +1297,9 @@ def plan_readiness_gates(
     if len(format_matches) == 1 and format_matches[0].get('identity_match') in EXACT.values():
         identity_status = format_matches[0]['identity_match']
         identity_evidence = 'Wrapper and catalog identities match within the same plugin format.'
-    elif len(format_matches) == 1 and format_matches[0].get('identity_match') == 'mapped_saturn_2':
-        identity_status = 'mapped_saturn_2'
-        identity_evidence = 'Recognized CLAP state and the Saturn 2 VST3 class ID.'
+    elif len(format_matches) == 1 and format_matches[0].get('identity_match') == 'mapped_preset_class':
+        identity_status = 'mapped_preset_class'
+        identity_evidence = 'The saved preset identifies the destination VST3 class.'
     elif not name_matches:
         identity_status = "unresolved"
         identity_evidence = "No product-name candidate was found in the target catalog."
@@ -1167,12 +1340,12 @@ def plan_readiness_gates(
     elif target_format is None:
         state_status = "target_format_not_selected"
         state_evidence = "Choose a destination format before assessing state translation."
-    elif identity_status == 'mapped_saturn_2':
+    elif identity_status == 'mapped_preset_class':
         state_status = 'preset_only'
-        state_evidence = 'The source state supports standalone Saturn 2 preset export.'
+        state_evidence = 'The source state supports standalone preset export.'
     elif any(candidate.get("format_change") for candidate in format_matches):
         state_status = "translator_unavailable"
-        state_evidence = "No validated plugin-specific state translator is registered."
+        state_evidence = "The saved state has no verified conversion to this target."
     else:
         state_status = "unverified"
         state_evidence = "The target has not loaded and validated the saved state."
@@ -1219,14 +1392,8 @@ def conversion_plan(report: dict[str, object], target_format: str | None = None)
                 candidates = []
             name_matches = [candidate for candidate in candidates if isinstance(candidate, dict)]
             selected = target_format
-            additional_saturn_target = None
             if target_format and target_format.casefold() == 'auto':
                 selected = reference.get('format') or 'VST3'
-                saturn = [c for c in name_matches if c.get('identity_match') == 'mapped_saturn_2']
-                if saturn and not any(c.get('identity_match') == 'exact_clap_id' for c in name_matches):
-                    selected = 'VST3'
-                elif len(saturn) == 1:
-                    additional_saturn_target = local_path(saturn[0])
             format_matches = [
                 candidate
                 for candidate in name_matches
@@ -1235,7 +1402,6 @@ def conversion_plan(report: dict[str, object], target_format: str | None = None)
 
             gates = plan_readiness_gates(name_matches, format_matches, selected)
             exact = gates['plugin_identity']['status'] in EXACT.values()
-            experimental_target = additional_saturn_target
             wrapper = reference.get('wrapper') or {}
             preset = wrapper.get('preset_export') if isinstance(wrapper, dict) else None
             if not name_matches:
@@ -1271,14 +1437,9 @@ def conversion_plan(report: dict[str, object], target_format: str | None = None)
             elif (preset and selected.casefold() == 'vst3'
                   and catalog_guid(format_matches[0]) == str(UUID(preset['vst3_cid'])).upper()):
                 status = 'preset_export_available'
-                reason = 'Export a separate preset or try relink --convert-saturn. FL Studio playback and automation remain unverified.'
+                reason = 'The preset is exportable. A matching local VST3 is required for conversion.'
                 gates['state_translation'] = {'status': 'preset_only', 'evidence': reason}
-                gates['plugin_identity'] = {'status': 'mapped_saturn_2',
-                                            'evidence': 'Recognized CLAP state and the Saturn 2 VST3 class ID.'}
-                experimental_target = local_path(format_matches[0])
-                if experimental_target and len(projects) == 1:
-                    gates['project_writer'] = {'status': 'experimental_opt_in',
-                                               'evidence': 'Windows Saturn 2.1.3 layout. Automation mapping unverified.'}
+                gates['plugin_identity'] = {'status': 'mapped_preset_class', 'evidence': preset['vst3_cid']}
             elif any(candidate.get("format_change") for candidate in format_matches):
                 status = "blocked_unknown_state"
                 reason = "A format translator and validated plugin state mapping are not available."
@@ -1288,19 +1449,18 @@ def conversion_plan(report: dict[str, object], target_format: str | None = None)
 
             option = wrapper.get('conversion') if isinstance(wrapper, dict) else None
             if option and target_format and target_format.casefold() in ('auto', 'vst3'):
-                if option['mode'] != 'saturn_2' or target_format.casefold() == 'auto':
-                    selected = 'VST3'
-                    requires_test = option['mode'] == 'installed_vst3'
-                    status = 'state_test_required' if requires_test else 'conversion_available'
-                    reason = ('Use convert --try-installed to test the saved preset with this VST3.' if requires_test
-                              else 'Use convert to transfer the source preset to VST3.')
-                    gates['state_translation'] = {'status': status, 'evidence': reason}
-                    gates['project_writer'] = {'status': 'opt_in', 'evidence': reason}
-                    gates['plugin_identity'] = {'status': 'candidate' if requires_test else 'mapped_class',
-                                                'evidence': option['cid']}
-                    gates['requested_format'] = {'status': 'candidate_found', 'evidence': 'Installed VST3 class'}
-                    gates['target_binary'] = {'status': 'present', 'evidence': option['binary_path']}
-                    format_matches = [option]
+                selected = 'VST3'
+                requires_test = option['mode'] == 'installed_vst3'
+                status = 'state_test_required' if requires_test else 'conversion_available'
+                reason = ('Use convert --try-installed to test the saved preset with this VST3.' if requires_test
+                          else 'Use convert to transfer the source preset to VST3.')
+                gates['state_translation'] = {'status': status, 'evidence': reason}
+                gates['project_writer'] = {'status': 'opt_in', 'evidence': reason}
+                gates['plugin_identity'] = {'status': 'candidate' if requires_test else 'mapped_class',
+                                            'evidence': option['cid']}
+                gates['requested_format'] = {'status': 'candidate_found', 'evidence': 'Installed VST3 class'}
+                gates['target_binary'] = {'status': 'present', 'evidence': option['binary_path']}
+                format_matches = [option]
             if len(projects) != 1 and status in {'relink_available', 'preset_export_available', 'conversion_available', 'state_test_required'}:
                 status = 'multiple_projects'
                 reason = 'Select one standalone FLP or a ZIP containing exactly one FLP before writing.'
@@ -1317,10 +1477,9 @@ def conversion_plan(report: dict[str, object], target_format: str | None = None)
                     "target_format_requested": selected,
                     "status": status,
                     "reason": reason,
-                    'experimental_saturn_target': experimental_target if len(projects) == 1 else None,
                     "target_candidates": format_matches,
                     "requires_manual_identity_review": bool(name_matches) and gates['plugin_identity']['status']
-                    not in (*EXACT.values(), 'mapped_saturn_2', 'mapped_class'),
+                    not in (*EXACT.values(), 'mapped_preset_class', 'mapped_class'),
                     "readiness_gates": gates,
                     "conversion_ready": False,
                 }
