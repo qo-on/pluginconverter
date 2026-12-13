@@ -4,7 +4,7 @@
 
 pluginconverter converts supported CLAP and Audio Unit (AU) plugin instances in FL Studio projects to their installed VST3 versions. It preserves the project and each preset in a new copy.
 
-[Download for Windows x64](https://github.com/qo-on/pluginconverter/releases/download/v0.4.0/pluginconverter-0.4.0-windows-x64.zip) · [All v0.4.0 downloads](https://github.com/qo-on/pluginconverter/releases/tag/v0.4.0)
+[Download for Windows x64](https://github.com/qo-on/pluginconverter/releases/download/v0.4.0/pluginconverter-0.4.0-windows-x64.zip) · [Latest release](https://github.com/qo-on/pluginconverter/releases/latest)
 
 ## Windows quick start
 

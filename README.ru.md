@@ -4,7 +4,7 @@
 
 pluginconverter заменяет совместимые плагины CLAP и Audio Unit (AU) в проектах FL Studio на установленную VST3-версию. Конвертер сохраняет исходный проект и записывает результат в отдельную копию.
 
-[Скачать для Windows x64](https://github.com/qo-on/pluginconverter/releases/download/v0.4.0/pluginconverter-0.4.0-windows-x64.zip) · [Все файлы версии 0.4.0](https://github.com/qo-on/pluginconverter/releases/tag/v0.4.0)
+[Скачать для Windows x64](https://github.com/qo-on/pluginconverter/releases/download/v0.4.0/pluginconverter-0.4.0-windows-x64.zip) · [Последняя версия](https://github.com/qo-on/pluginconverter/releases/latest)
 
 ## Быстрый старт в Windows
 

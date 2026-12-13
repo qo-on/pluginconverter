@@ -59,7 +59,7 @@ jobs:
         with:
           name: pluginconverter-downloads
           path: dist
-      - name: Prepare a draft preview for the matching tag
+      - name: Prepare a draft release for the matching tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -69,4 +69,8 @@ jobs:
             echo "A release for this tag already exists. Leaving it unchanged."
             exit 0
           fi
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --draft --prerelease --title "pluginconverter $GITHUB_REF_NAME" --notes-file RELEASE.md
+          flags=(--verify-tag --draft)
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* "${flags[@]}" --title "pluginconverter $GITHUB_REF_NAME" --notes-file RELEASE.md
