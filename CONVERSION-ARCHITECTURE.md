@@ -1,0 +1,72 @@
+# pluginconverter conversion architecture
+
+The pluginconverter v0.1.0 prerelease can relink VST3 plugins in a new FL Studio project copy. The default operation preserves each plugin format and saved state. Standalone preset export leaves the original instance in place. The optional `--convert-saturn` operation replaces supported Saturn 2 CLAP wrappers in a new project copy.
+
+Inspection and planning can cover several FLP files in one ZIP. Relinking and preset export each require exactly one FLP, either standalone or in a ZIP.
+
+## Windows test with path relinking only
+
+An FL Studio 26.1.4.5356 project contained 4,969 events and 12 recognized Fruity Wrapper records. Parsing and rewriting the event stream without edits reproduced every byte. The records referenced six distinct plugin paths. Nine instances used macOS paths and three used Windows paths.
+
+| Plugins | Instances | Result with the test catalog |
+| --- | --- | --- |
+| Auto-Key and Ozone 12 | 2 | Relinked to local VST3 installations with matching class IDs |
+| Auto-Tune Pro and Fresh Air | 3 | Already matched the local VST3 paths |
+| Waves Tune Real-Time, AudioTrack and Sibilance | 6 | Two of each product, all missing matching VST3 classes |
+| FabFilter Saturn 2 | 1 | Exported a VST3 preset separately and retained the CLAP instance |
+
+A second inspection with the same catalog found five matching VST3 paths and six unresolved Waves instances. Reversing the two path edits restored the original event stream byte for byte. All 12 saved states and all 25 audio files (24 WAVs and one MP3) matched the source. FL Studio playback was not tested.
+
+## Reading FL Studio projects
+
+pluginconverter checks chunk boundaries and requires one `FLhd` header, one `FLdt` data chunk and a byte-identical event round trip before writing. If event parsing fails, inspection can still report strings in ASCII or ASCII characters encoded as UTF-16LE. A string match alone never authorizes an edit.
+
+Event tags 0 through 63 carry one byte, 64 through 127 carry two and 128 through 191 carry four. Higher tags use a variable-length unsigned byte count. The writer preserves the original length encoding when the payload size stays the same and leaves unknown events intact.
+
+pluginconverter recognizes Fruity Wrapper version 12 by the tag sequence `201, 212, [203], 155, 128, 41, 213`. Tag 203 is optional. Tag 201 names the wrapper in UTF-16LE. Tag 213 contains the version and a series of fields with little-endian 32-bit keys and 64-bit lengths.
+
+| Wrapper field | Meaning in the supported layouts |
+| --- | --- |
+| 50 | The first word distinguishes VST3 effects (7) from CLAP (11) |
+| 52 | VST3 class ID in little-endian GUID form |
+| 53 | Saved plugin state |
+| 54, 55, 56 | Display name, UTF-8 plugin path and vendor |
+| 58 | CLAP identifier |
+
+The parser skips wrappers with missing required fields, duplicate keys, invalid lengths or unsupported layouts. For recognized wrappers, it reads the path only from field 55. It reports mixer locations when the wrapper header agrees with the insert sequence and the following slot event. These hints help locate effects in FL Studio and never determine which records change.
+
+## Matching installed plugins
+
+The scanner reads standard plugin folders, optional search roots and FL Studio database metadata. A VST3 bundle can expose several classes. The scanner records each path and class separately and excludes explicit controller classes. It can also read Audio Unit component identities. Some formats provide only filenames.
+
+pluginconverter compares the FL Studio GUID and VST3 class ID as canonical UUIDs. A relink requires a unique exact match in a trusted destination catalog. The catalog must mark the binary as present, and the absolute destination must resolve locally to a `.vst3` file or directory. A name match only suggests a candidate for review. These checks cannot verify licensing, processor compatibility or successful loading.
+
+### Shared WaveShell installations
+
+The six Waves instances shared WaveShell 17.1. A shell filename cannot identify an individual product. For the supported layout, pluginconverter checks the bounds of the `XPst` payload in field 53 and reads its version 3 `PresetChunkXMLTree` header. The product code must agree with both the component header and the VST3 class ID. If the catalog lacks a matching class, install the required product and rescan the destination.
+
+## Verifying a project copy
+
+The default path relink changes only field 55 and the lengths that enclose it. It reparses the output, compares every untouched event and verifies that restoring each old path reproduces the original wrapper payload. If no eligible paths change, it creates no copy.
+
+pluginconverter stages the copy beside the destination and checks for source changes before publishing. ZIP inspection reads only directory metadata for companion files. During copying, pluginconverter streams the members, verifies their uncompressed contents and preserves member order, duplicate names and the archive comment. It refuses to overwrite an existing destination. Windows uses a rename to publish the copy. The POSIX hard-link procedure still needs testing on a POSIX host.
+
+## Saturn 2 preset export
+
+The exporter checks the CLAP identifier, vendor and product name. It accepts an `FFBS` version 1 block with 951 finite little-endian floating-point values followed by an `FS2a` version 3 controller section with recognized `CuSV` metadata. An unknown layout or a non-finite value stops export.
+
+The VST3 preset stores the component and controller data in `Comp` and `Cont` chunks with `FFpr` and `FFed` trailers. The experimental `.ffp` export copies only the values into an `FS2a` version 4 factory template with an empty `CuSV` section. Only the VST3 preset has been load-tested.
+
+### What the audio test established
+
+On Windows, Pedalboard 0.9.26 ran four fresh Saturn 2 VST3 instances in the order default, imported, imported, default. Each processed the same seeded stereo noise for 96,000 frames at 48 kHz in 512-frame blocks. Both imported instances returned all 4,015 preset bytes unchanged after rendering.
+
+Output RMS rose from about 0.09522 at the default setting to 0.36697 after import. The maximum sample difference between the two imported renders was below 0.00004. The plugin accepted the preset and changed its audio output. Host parameter readouts were unreliable. Without a source CLAP render, the test cannot establish audio equivalence across formats.
+
+## Experimental in-project replacement
+
+The installed Windows Saturn 2.1.3 VST3 controller returned 1,088 parameter IDs. The first 951 range from 0 through 950. The remaining 137 start at `0x40000000`. A separate test copy uses the matching VST3 class ID, replaces field 58 with field 52 and sets the wrapper type to 7. Field 53 contains the observed 80-byte FL host header, native component and controller bytes in sections 3 and 2, and the counted parameter list in section 4.
+
+Only the Saturn event changed relative to the path-only output. The copy contained 12 VST3 wrappers, zero CLAP references and 25 unchanged assets. Both native state sections matched the tested VST3 preset. All 951 saved values matched the CLAP source byte for byte. Six VST3 instances matched the local catalog and six Waves instances remained unresolved.
+
+The tester confirmed that Saturn 2 VST3 opened in FL Studio. The implementation infers the host envelope from other FL Studio VST3 records. It leaves host automation events untouched. A preset exported from the loaded instance would let us check which values FL Studio restored. Routing, automation, audio equivalence and save/reopen behavior still need separate checks.

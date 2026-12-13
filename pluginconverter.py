@@ -1,0 +1,1081 @@
+#!/usr/bin/env python3
+"""Inspect FL Studio projects and relink identified VST3 paths in a new copy."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import plistlib
+import re
+import struct
+import sys
+import zipfile
+from collections import Counter
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from hashlib import sha256
+from pathlib import Path, PurePosixPath
+from typing import Iterable
+from uuid import UUID
+
+import flp_events as flp
+import saturn_preset
+
+
+VERSION = '0.1.0'
+PLUGIN_SUFFIXES = ("vst3", "component", "aaxplugin", "clap", "vst", "aax", "lv2", "dll", "so")
+PATH_RE = re.compile(
+    r"(?P<path>(?:[A-Za-z]:[\\/]|/)[^\x00\r\n<>\"|]*?\.(?:"
+    + "|".join(PLUGIN_SUFFIXES)
+    + r"))(?:[/\\])?",
+    re.IGNORECASE,
+)
+TEXT_BYTES_RE = re.compile(rb"[\x20-\x7e]{4,}")
+TEXT_UTF16_RE = re.compile(rb"(?:[\x20-\x7e]\x00){4,}")
+
+
+@dataclass(frozen=True)
+class PluginReference:
+    project_entry: str
+    offset: int
+    path: str
+    plugin_name: str
+    format: str
+    platform_hint: str
+    state: str = "unknown; plugin state not parsed"
+
+
+@dataclass(frozen=True)
+class FLPChunk:
+    tag: str
+    payload: bytes
+    payload_offset: int
+
+
+def parse_flp_container(data: bytes) -> list[FLPChunk]:
+    """Parse and bounds-check FLP top-level tag/length/payload chunks."""
+    chunks = []
+    cursor = 0
+    while cursor < len(data):
+        if cursor + 8 > len(data):
+            raise ValueError(f"Truncated FLP chunk header at byte {cursor}")
+        tag_bytes = data[cursor : cursor + 4]
+        if any(byte < 0x20 or byte > 0x7E for byte in tag_bytes):
+            raise ValueError(f"Invalid FLP chunk tag at byte {cursor}")
+        tag = tag_bytes.decode("ascii")
+        length = struct.unpack_from("<I", data, cursor + 4)[0]
+        payload_offset = cursor + 8
+        end = payload_offset + length
+        if end > len(data):
+            raise ValueError(f"FLP chunk {tag} at byte {cursor} exceeds file bounds")
+        chunks.append(FLPChunk(tag=tag, payload=data[payload_offset:end], payload_offset=payload_offset))
+        cursor = end
+
+    tags = {chunk.tag for chunk in chunks}
+    if "FLhd" not in tags or "FLdt" not in tags:
+        raise ValueError("Not a recognized FL Studio project: FLhd or FLdt chunk is missing")
+    return chunks
+
+
+def format_for_path(path: str) -> str:
+    suffix = path.rsplit(".", 1)[-1].casefold()
+    return {
+        "vst3": "VST3",
+        "clap": "CLAP",
+        "component": "AU",
+        "vst": "VST2",
+        "aax": "AAX",
+        "aaxplugin": "AAX",
+        "lv2": "LV2",
+        "dll": "VST2 or helper DLL",
+        "so": "VST2 or helper module",
+    }[suffix]
+
+
+def platform_for_path(path: str) -> str:
+    folded = path.casefold()
+    if folded.startswith("/"):
+        if "/library/audio/plug-ins/" in folded:
+            return "macOS"
+        if "/usr/lib/lv2/" in folded or "/usr/lib/" in folded:
+            return "Linux"
+        return "Unix-style path; OS uncertain"
+    if re.match(r"^[a-z]:[\\/]", path, re.IGNORECASE):
+        return "Windows"
+    return "unknown"
+
+
+def decoded_strings(data: bytes) -> Iterable[tuple[int, str, int]]:
+    for match in TEXT_BYTES_RE.finditer(data):
+        yield match.start(), match.group().decode('ascii'), 1
+    # Scan the bytes directly so invalid UTF-16 elsewhere cannot shift the offset.
+    for match in TEXT_UTF16_RE.finditer(data):
+        yield match.start(), match.group().decode('utf-16le'), 2
+
+
+def inspect_project(data: bytes, project_entry: str) -> list[PluginReference]:
+    references: dict[tuple[int, str], PluginReference] = {}
+    chunks = parse_flp_container(data)
+    for chunk in chunks:
+        if chunk.tag != "FLdt":
+            continue
+        for offset, text, width in decoded_strings(chunk.payload):
+            for match in PATH_RE.finditer(text):
+                path = match.group("path").rstrip("/\\")
+                if not path:
+                    continue
+                basename = re.split(r"[/\\]", path)[-1]
+                name = re.sub(r"\.(?:vst3|component|aaxplugin|clap|vst|aax|lv2|dll|so)$", "", basename, flags=re.I)
+                reference = PluginReference(
+                    project_entry=project_entry,
+                    offset=chunk.payload_offset + offset + width * match.start("path"),
+                    path=path,
+                    plugin_name=name,
+                    format=format_for_path(path),
+                    platform_hint=platform_for_path(path),
+                )
+                references[(reference.offset, path.casefold())] = reference
+    return sorted(references.values(), key=lambda item: (item.project_entry.casefold(), item.offset))
+
+
+def summarize_path_references(references: list[PluginReference]) -> dict[str, object]:
+    """Summarize observed path strings without implying plugin-instance identity."""
+    groups: dict[str, dict[str, object]] = {}
+    formats: Counter[str] = Counter()
+    platforms: Counter[str] = Counter()
+
+    for reference in references:
+        key = reference.path.replace("\\", "/")
+        group = groups.setdefault(
+            key,
+            {
+                "path": reference.path,
+                "plugin_name": re.split(r'[/\\]', reference.path)[-1].rsplit('.', 1)[0],
+                "format": reference.format,
+                "platform_hint": reference.platform_hint,
+                "offsets": [],
+            },
+        )
+        offsets = group["offsets"]
+        if isinstance(offsets, list):
+            offsets.append(reference.offset)
+        formats[reference.format] += 1
+        platforms[reference.platform_hint] += 1
+
+    paths = []
+    for group in groups.values():
+        offsets = sorted(group.pop("offsets", []))
+        paths.append({**group, "occurrence_count": len(offsets), "offsets": offsets})
+    paths.sort(key=lambda group: (group["offsets"][0] if group["offsets"] else -1, str(group["path"])))
+
+    return {
+        "path_reference_count": len(references),
+        "distinct_path_string_count": len(groups),
+        "by_format": dict(sorted(formats.items(), key=lambda item: item[0].casefold())),
+        "by_platform_hint": dict(sorted(platforms.items(), key=lambda item: item[0].casefold())),
+        "paths": paths,
+        "count_semantics": "Counts describe readable path strings, not distinct plugin instances.",
+    }
+
+
+def normalized_name(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", value.casefold())
+
+
+def catalog_guid(target):
+    namespace = target.get('plugin_id_namespace')
+    if namespace is None and str(target.get('source_metadata', '')).lower().endswith('.nfo'):
+        namespace = 'FL VST3 GUID'
+    if namespace not in ('FL VST3 GUID', 'VST3 CID') or str(target.get('format')).casefold() != 'vst3':
+        return None
+    try:
+        guid = UUID(str(target.get('plugin_id')))
+    except ValueError:
+        return None
+    return str(guid).upper() if guid.int else None
+
+
+def target_candidates(reference: PluginReference, catalog: dict[str, object], wrapper=None, preset=None) -> list[dict[str, object]]:
+    plugins = catalog.get("plugins", [])
+    if not isinstance(plugins, list):
+        return []
+
+    source_name = normalized_name(reference.plugin_name)
+    mapped_guid = str(UUID(preset['vst3_cid'])).upper() if preset else None
+    candidates = []
+    for target in plugins:
+        if not isinstance(target, dict):
+            continue
+        name = str(target.get("name", ""))
+        vendor = str(target.get("vendor", ""))
+        canonical_names = {normalized_name(name), normalized_name(f"{vendor} {name}")}
+        target_format = str(target.get("format", "unknown"))
+        guid = catalog_guid(target)
+        identity = 'product display-name match; unique plugin ID not compared'
+        if wrapper and wrapper.format == 'VST3' and guid:
+            if wrapper.identifier != guid:
+                continue
+            identity = 'exact_vst3_guid'
+        elif mapped_guid and guid:
+            if guid != mapped_guid:
+                continue
+            identity = 'mapped_saturn_2'
+        elif not source_name or source_name not in canonical_names:
+            continue
+        candidates.append(
+            {
+                "name": name,
+                "vendor": vendor,
+                "format": target_format,
+                "binary_path": target.get("binary_path"),
+                "binary_exists": target.get("binary_exists"),
+                "plugin_id": target.get("plugin_id"),
+                "plugin_id_namespace": target.get("plugin_id_namespace") or ('FL VST3 GUID' if guid else None),
+                "identity_match": identity,
+                "format_change": reference.format.casefold() != target_format.casefold(),
+                "state_compatibility": "unknown; requires plugin and host validation",
+            }
+        )
+    if any(item['identity_match'] in {'exact_vst3_guid', 'mapped_saturn_2'} for item in candidates):
+        return [item for item in candidates if item['format'].casefold() != 'vst3'
+                or item['identity_match'] in {'exact_vst3_guid', 'mapped_saturn_2'}]
+    return candidates
+
+
+def project_payloads(file_path: Path) -> Iterable[tuple[str, bytes]]:
+    if file_path.suffix.casefold() == ".zip":
+        with zipfile.ZipFile(file_path) as archive:
+            yield from archive_project_payloads(archive)
+        return
+
+    if file_path.suffix.casefold() == ".flp":
+        yield file_path.name, file_path.read_bytes()
+        return
+
+    raise ValueError("Input must be an FL Studio .flp project or a .zip containing .flp files")
+
+
+def is_flp_archive_member(name: str) -> bool:
+    return PurePosixPath(name.replace("\\", "/")).suffix.casefold() == ".flp"
+
+
+def archive_project_payloads(archive: zipfile.ZipFile) -> Iterable[tuple[str, bytes]]:
+    for entry in archive.infolist():
+        if not entry.is_dir() and is_flp_archive_member(entry.filename):
+            with archive.open(entry) as stream:
+                yield entry.filename, stream.read()
+
+
+def archive_member_manifest(archive: zipfile.ZipFile) -> dict[str, object]:
+    members = [(index, entry) for index, entry in enumerate(archive.infolist()) if not entry.is_dir()]
+    non_flp_members = [(index, entry) for index, entry in members if not is_flp_archive_member(entry.filename)]
+    return {
+        "container_type": "zip",
+        "member_count": len(members),
+        "flp_member_count": len(members) - len(non_flp_members),
+        "non_flp_member_count": len(non_flp_members),
+        "non_flp_uncompressed_bytes": sum(entry.file_size for _, entry in non_flp_members),
+        "non_flp_compressed_bytes": sum(entry.compress_size for _, entry in non_flp_members),
+        "non_flp_members": [
+            {
+                "index": index,
+                "name": entry.filename,
+                "size_bytes": entry.file_size,
+                "compressed_bytes": entry.compress_size,
+                "crc32": f"{entry.CRC:08x}",
+            }
+            for index, entry in non_flp_members
+        ],
+        "metadata_scope": "ZIP central-directory metadata only; non-FLP members were not read or extracted, and stored CRC-32 values were not verified.",
+    }
+
+
+def parse_stream(chunks):
+    data_chunks = [c for c in chunks if c.tag == 'FLdt']
+    if len(data_chunks) != 1 or sum(c.tag == 'FLhd' for c in chunks) != 1:
+        raise ValueError('Expected one FLhd and one FLdt')
+    chunk = data_chunks[0]
+    stream = list(flp.events(chunk.payload, chunk.payload_offset))
+    if flp.render_stream(stream, {}) != chunk.payload:
+        raise ValueError('FLdt round trip failed')
+    return stream
+
+
+def project_report_records(
+    payloads: Iterable[tuple[str, bytes]], catalog: dict[str, object] | None
+) -> list[dict[str, object]]:
+    projects = []
+    for entry_name, payload in payloads:
+        chunks = parse_flp_container(payload)
+        try:
+            stream = parse_stream(chunks)
+            records = {w.offset: w for w in flp.wrappers(stream)}
+            hints = flp.mixer_hints(stream, records.values())
+            framing = {'event_count': len(stream), 'recognized_wrappers': len(records),
+                       'byte_identical_round_trip': True}
+            if stream and stream[0].tag == 199 and re.fullmatch(rb'[0-9.]{1,40}\0?', stream[0].payload):
+                framing['fl_studio_version'] = stream[0].payload.rstrip(b'\0').decode('ascii')
+        except ValueError as error:
+            records = {}
+            framing = {'error': str(error), 'byte_identical_round_trip': False}
+        # Paths embedded in a recognized wrapper's state are not additional plugins.
+        spans = iter((w.event.start, w.event.start + len(w.event.payload)) for w in records.values())
+        span = next(spans, None)
+        refs = {}
+        for reference in inspect_project(payload, entry_name):
+            while span and reference.offset >= span[1]:
+                span = next(spans, None)
+            if not span or reference.offset < span[0]:
+                refs[reference.offset] = reference
+        products = {}
+        for offset, w in records.items():
+            product = flp.waves_product(w)
+            name = re.split(r'[/\\]', w.path)[-1].rsplit('.', 1)[0]
+            if product:
+                products[offset] = product
+                name = product['name']
+            refs[offset] = PluginReference(entry_name, offset, w.path, name, w.format,
+                                           platform_for_path(w.path), 'opaque wrapper field 53')
+        references = sorted(refs.values(), key=lambda r: r.offset)
+        reference_records = []
+        for reference in references:
+            record = asdict(reference)
+            wrapper = records.get(reference.offset)
+            record['wrapper'] = wrapper.metadata() if wrapper else None
+            if wrapper and wrapper.event_index in hints:
+                record['wrapper']['mixer_hint'] = hints[wrapper.event_index]
+            if reference.offset in products:
+                record['wrapper']['waves_product'] = products[reference.offset]
+            info = None
+            if wrapper and wrapper.format == 'CLAP':
+                try:
+                    _, info = saturn_preset.export_vst3(wrapper)
+                except ValueError:
+                    pass
+                else:
+                    record['wrapper']['preset_export'] = info
+            record["target_candidates"] = target_candidates(reference, catalog, wrapper, info) if catalog is not None else []
+            reference_records.append(record)
+        projects.append(
+            {
+                "entry": entry_name,
+                "flp_sha256": sha256(payload).hexdigest(),
+                "event_stream": framing,
+                "chunks": [{"tag": chunk.tag, "payload_bytes": len(chunk.payload)} for chunk in chunks],
+                "plugin_reference_count": len(references),
+                "plugin_path_summary": summarize_path_references(references),
+                "references": reference_records,
+            }
+        )
+    return projects
+
+
+def path_aliases(first: Path, second: Path) -> bool:
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        first_resolved = os.path.normcase(os.path.realpath(first))
+        second_resolved = os.path.normcase(os.path.realpath(second))
+        return first_resolved == second_resolved
+
+
+def reject_output_aliases(output: Path, inputs: Iterable[Path]) -> None:
+    for input_path in inputs:
+        if path_aliases(output, input_path):
+            raise ValueError(f"Output path aliases an input file: {input_path}")
+
+
+def host_platform() -> str:
+    if sys.platform == "win32":
+        return "Windows"
+    if sys.platform == "darwin":
+        return "macOS"
+    if sys.platform.startswith("linux"):
+        return "Linux"
+    return sys.platform
+
+
+def standard_plugin_roots() -> list[tuple[Path, bool]]:
+    """Return (root, include native VST2 modules) for the local OS conventions."""
+    home = Path.home()
+    roots: list[tuple[Path, bool]] = []
+    if sys.platform == "win32":
+        program_files = [Path(os.environ[key]) for key in ("ProgramFiles", "ProgramFiles(x86)") if os.environ.get(key)]
+        common_files = [Path(os.environ[key]) for key in ("CommonProgramFiles", "CommonProgramFiles(x86)") if os.environ.get(key)]
+        local = Path(os.environ["LOCALAPPDATA"]) if os.environ.get("LOCALAPPDATA") else home / "AppData" / "Local"
+        for root in [*(base / "Common Files" / "VST3" for base in program_files), *(base / "VST3" for base in common_files)]:
+            roots.append((root, False))
+        for base in program_files:
+            roots.extend(
+                [
+                    (base / "VstPlugins", True),
+                    (base / "Common Files" / "VST2", True),
+                    (base / "Common Files" / "CLAP", False),
+                    (base / "Common Files" / "Avid" / "Audio" / "Plug-Ins", False),
+                ]
+            )
+        roots.extend([(local / "Programs" / "Common" / "VST3", False), (local / "Programs" / "Common" / "CLAP", False)])
+    elif sys.platform == "darwin":
+        for base in (home / "Library" / "Audio" / "Plug-Ins", Path("/Library/Audio/Plug-Ins")):
+            roots.extend((base / folder, False) for folder in ("VST", "VST3", "Components", "CLAP"))
+        roots.extend(
+            (base / "Avid" / "Audio" / "Plug-Ins", False)
+            for base in (home / "Library" / "Application Support", Path("/Library/Application Support"))
+        )
+    elif sys.platform.startswith("linux"):
+        roots.extend((home / folder, folder == ".vst") for folder in (".vst", ".vst3", ".clap", ".lv2"))
+        for base in (Path("/usr/lib"), Path("/usr/local/lib"), Path("/usr/lib64")):
+            roots.extend((base / folder, folder == "vst") for folder in ("vst", "vst3", "clap", "lv2"))
+            try:
+                roots.extend((arch / folder, folder == "vst") for arch in base.glob("*") if arch.is_dir() for folder in ("vst", "vst3", "clap", "lv2"))
+            except OSError:
+                pass
+
+    unique: dict[str, tuple[Path, bool]] = {}
+    for root, allow_modules in roots:
+        unique[str(root).casefold() if sys.platform == 'win32' else str(root)] = (root, allow_modules)
+    return list(unique.values())
+
+
+def plugin_format(path: Path, allow_native_modules: bool) -> str | None:
+    suffix = path.suffix.casefold()
+    formats = {
+        ".vst3": "VST3",
+        ".clap": "CLAP",
+        ".component": "AU",
+        ".vst": "VST2",
+        ".aaxplugin": "AAX",
+        ".lv2": "LV2",
+    }
+    if suffix == ".dll" and allow_native_modules:
+        return "VST2 or helper DLL"
+    if suffix == ".so" and allow_native_modules:
+        return "VST2 or helper module"
+    return formats.get(suffix)
+
+
+def parse_vst3_moduleinfo(payload: bytes) -> list[dict[str, object]]:
+    try:
+        data = json.loads(payload.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+
+    factory = data.get("Factory Info") or data.get("FactoryInfo") or {}
+    vendor = str(factory.get("Vendor", "")) if isinstance(factory, dict) else ""
+    version = str(data.get("Version", ""))
+    classes = data.get("Classes", [])
+    if not isinstance(classes, list):
+        return []
+
+    identities = []
+    for plugin_class in classes:
+        if not isinstance(plugin_class, dict):
+            continue
+        if plugin_class.get('Category') not in (None, 'Audio Module Class'):
+            continue
+        name = plugin_class.get("Name") or plugin_class.get("name")
+        class_id = plugin_class.get("CID") or plugin_class.get("Cid") or plugin_class.get("cid")
+        if not name and not class_id:
+            continue
+        identities.append(
+            {
+                "name": str(name or "unknown VST3 class"),
+                "vendor": vendor,
+                "plugin_id": str(class_id) if class_id is not None else None,
+                "plugin_id_namespace": "VST3 CID" if class_id is not None else None,
+                "plugin_version": version or str(plugin_class.get("Version", "")),
+                "metadata_status": "VST3 moduleinfo.json",
+            }
+        )
+    return identities
+
+
+def parse_au_info_plist(payload: bytes) -> list[dict[str, object]]:
+    try:
+        data = plistlib.loads(payload)
+    except (ValueError, plistlib.InvalidFileException):
+        return []
+    if not isinstance(data, dict):
+        return []
+
+    components = data.get("AudioComponents", [])
+    if not isinstance(components, list):
+        return []
+    identities = []
+    for component in components:
+        if not isinstance(component, dict):
+            continue
+        name = component.get("name") or data.get("CFBundleName")
+        component_type = component.get("type")
+        subtype = component.get("subtype")
+        manufacturer = component.get("manufacturer")
+        parts = [str(value) for value in (component_type, subtype, manufacturer) if value is not None]
+        plugin_id = f"AU:{':'.join(parts)}" if len(parts) == 3 else None
+        if not name and not plugin_id:
+            continue
+        identities.append(
+            {
+                "name": str(name or "unknown Audio Unit"),
+                "vendor": str(component.get("manufacturer", "")),
+                "plugin_id": plugin_id,
+                "plugin_id_namespace": "AudioComponentDescription" if plugin_id else None,
+                "plugin_version": str(component.get("version", data.get("CFBundleShortVersionString", ""))),
+                "metadata_status": "Audio Unit Info.plist",
+            }
+        )
+    return identities
+
+
+def read_bundle_identities(path: Path, plugin_type: str) -> list[dict[str, object]]:
+    if plugin_type == "VST3":
+        candidates = [path / "Contents" / "Resources" / "moduleinfo.json"]
+        parser = parse_vst3_moduleinfo
+    elif plugin_type == "AU":
+        candidates = [path / "Contents" / "Info.plist"]
+        parser = parse_au_info_plist
+    else:
+        return []
+
+    for metadata_path in candidates:
+        try:
+            payload = metadata_path.read_bytes()
+        except OSError:
+            continue
+        identities = parser(payload)
+        if identities:
+            return identities
+    return []
+
+
+def inventory_plugins(extra_roots: list[Path] | None = None, database: Path | None = None) -> dict[str, object]:
+    from fl_database import installed_entries
+
+    roots = standard_plugin_roots()
+    include_native_modules = sys.platform == "win32" or sys.platform.startswith("linux")
+    roots.extend((root.expanduser().absolute(), include_native_modules) for root in extra_roots or [])
+    plugins_by_identity: dict[str, dict[str, object]] = {}
+    inspected_roots = []
+    warnings = []
+    database_paths = set()
+
+    def path_key_for(entry):
+        resolved = str(entry.resolve(strict=False))
+        return resolved.casefold() if sys.platform == 'win32' else resolved
+
+    if database is not None:
+        for plugin in installed_entries(database, warnings):
+            path_key = path_key_for(Path(plugin['binary_path']))
+            database_paths.add(path_key)
+            guid = catalog_guid(plugin)
+            key = guid or plugin['plugin_id'] or plugin['name']
+            plugins_by_identity[f'{path_key}|{key}'] = plugin
+
+    for root, allow_native_modules in roots:
+        if not root.is_dir():
+            continue
+        inspected_roots.append(str(root))
+
+        def ignore_walk_error(_error: OSError) -> None:
+            return None
+
+        for current, directories, filenames in os.walk(root, onerror=ignore_walk_error, followlinks=False):
+            current_path = Path(current)
+            entries = [(current_path / name, True) for name in directories] + [(current_path / name, False) for name in filenames]
+            for entry, is_directory in entries:
+                fmt = plugin_format(entry, allow_native_modules)
+                if not fmt:
+                    continue
+                path_key = path_key_for(entry)
+                identities = read_bundle_identities(entry, fmt)
+                if is_directory:
+                    directories.remove(entry.name)
+                if not identities and path_key in database_paths:
+                    continue
+                if not identities:
+                    vendor = entry.parent.name if entry.parent != root else "unknown"
+                    identities = [
+                        {
+                            "name": entry.stem,
+                            "vendor": vendor,
+                            "plugin_id": None,
+                            "plugin_id_namespace": None,
+                            "plugin_version": "",
+                            "metadata_status": "filesystem discovery only; unique plugin ID not read",
+                        }
+                    ]
+                for identity in identities:
+                    plugin_id = identity.get("plugin_id")
+                    identity_key = catalog_guid({**identity, 'format': fmt}) or str(plugin_id or identity.get('name', ''))
+                    key = f"{path_key}|{identity_key}"
+                    if key in plugins_by_identity:
+                        continue
+                    plugins_by_identity[key] = {
+                        "name": identity.get("name", entry.stem),
+                        "plugin_name": identity.get("name", entry.stem),
+                        "vendor": identity.get("vendor") or (entry.parent.name if entry.parent != root else "unknown"),
+                        "format": fmt,
+                        "binary_path": str(entry),
+                        "binary_exists": entry.exists(),
+                        "plugin_id": plugin_id,
+                        "plugin_id_namespace": identity.get("plugin_id_namespace"),
+                        "plugin_version": identity.get("plugin_version", ""),
+                        "metadata_status": identity.get("metadata_status", "filesystem discovery only; unique plugin ID not read"),
+                    }
+
+    plugins = sorted(plugins_by_identity.values(), key=lambda item: (str(item["vendor"]).casefold(), str(item["name"]).casefold(), str(item["format"])))
+    return {
+        "schema_version": 1,
+        "generated_at": datetime.now().astimezone().isoformat(),
+        "platform": host_platform(),
+        "target_count": len(plugins),
+        "inspected_roots": sorted(set(inspected_roots), key=str.casefold),
+        'fl_database': str(database) if database is not None else None,
+        'warnings': warnings,
+        "plugins": plugins,
+        "limitations": [
+            "Only standard folders and explicitly supplied roots are searched; custom locations may be missed.",
+            "Filesystem discovery does not prove that a plug-in loads, is licensed, or is compatible with a host.",
+            "VST3 CIDs and Audio Unit component identifiers are read when standard bundle metadata exists; other formats may remain name-only.",
+        ],
+    }
+
+
+def report_for(file_path: Path, catalog_path: Path | None = None) -> dict[str, object]:
+    catalog = None
+    if catalog_path:
+        catalog = json.loads(catalog_path.read_text(encoding="utf-8-sig"))
+        if not isinstance(catalog, dict) or not isinstance(catalog.get('plugins'), list):
+            raise ValueError("Target catalog must be a JSON object with a 'plugins' array")
+
+    archive_manifest = None
+    if file_path.suffix.casefold() == ".zip":
+        with zipfile.ZipFile(file_path) as archive:
+            archive_manifest = archive_member_manifest(archive)
+            projects = project_report_records(archive_project_payloads(archive), catalog)
+    else:
+        projects = project_report_records(project_payloads(file_path), catalog)
+
+    report = {
+        "input": str(file_path),
+        "projects_found": len(projects),
+        "projects": projects,
+        "conversion_status": "inspection only; no project data was changed",
+        "limitations": [
+            "Only recognized Fruity Wrapper v12 records have structured metadata. Other paths are string observations.",
+            "A plugin path does not identify whether opaque saved state can move between formats.",
+            "Parameter automation, plug-in state, and project references require host- and plug-in-specific adapters and validation.",
+        ],
+    }
+    if archive_manifest is not None:
+        report["archive"] = archive_manifest
+    return report
+
+
+def vst3_destination(candidate):
+    if candidate.get('identity_match') != 'exact_vst3_guid':
+        return None
+    return local_vst3_path(candidate)
+
+
+def local_vst3_path(candidate):
+    path = candidate.get('binary_path')
+    if (candidate.get('binary_exists') is not True
+            or not isinstance(path, str) or not path.lower().endswith('.vst3') or '\0' in path):
+        return None
+    target = Path(path)
+    if not target.is_absolute() or '..' in target.parts or not (target.is_file() or target.is_dir()):
+        return None
+    return path
+
+
+def single_project(source):
+    payloads = iter(project_payloads(source))
+    first = next(payloads, None)
+    if first is None or next(payloads, None) is not None:
+        raise ValueError('Expected exactly one FLP')
+    return first
+
+
+def export_saturn(source, template, output, event_index=None, *, expected_flp=None):
+    reject_output_aliases(output, [source, template] if template else [source])
+    suffix = output.suffix.casefold()
+    if suffix not in {'.ffp', '.vstpreset'} or (suffix == '.ffp') != bool(template):
+        raise ValueError('Use .vstpreset without a template, or .ffp with --template')
+    _, data = single_project(source)
+    if expected_flp and sha256(data).hexdigest() != expected_flp:
+        raise ValueError('The project changed during review. Please start again.')
+    stream = parse_stream(parse_flp_container(data))
+    matches = [w for w in flp.wrappers(stream) if w.identifier == 'com.FabFilter.preset-discovery.Saturn.2'
+               and (event_index is None or event_index == w.event_index)]
+    if len(matches) != 1:
+        raise ValueError('Expected one Saturn 2 CLAP record. Select one with --event-index if necessary.')
+    if template:
+        preset, receipt = saturn_preset.export_parameters(matches[0], template.read_bytes())
+    else:
+        preset, receipt = saturn_preset.export_vst3(matches[0])
+    with output.open('xb') as out:
+        out.write(preset)
+    if output.read_bytes() != preset:
+        raise ValueError('Preset verification failed')
+    return {**receipt, 'output': str(output), 'event_index': matches[0].event_index}
+
+
+def relink_project(source: Path, targets: Path, output: Path, *, expected_flp=None, convert_saturn=False):
+    from package_copy import write_project_copy
+
+    reject_output_aliases(output, [source, targets])
+    catalog = json.loads(targets.read_text(encoding='utf-8-sig'))
+    if not isinstance(catalog, dict) or not isinstance(catalog.get('plugins'), list):
+        raise ValueError('Expected a catalog with a plugins array')
+    entry, data = single_project(source)
+    if expected_flp and sha256(data).hexdigest() != expected_flp:
+        raise ValueError('The project changed during review. Please start again.')
+    chunks = parse_flp_container(data)
+    stream = parse_stream(chunks)
+    changes = {}
+    edits = []
+    replacements = {}
+    for wrapper in flp.wrappers(stream):
+        if convert_saturn and wrapper.identifier == 'com.FabFilter.preset-discovery.Saturn.2':
+            _, info = saturn_preset.export_vst3(wrapper)
+            reference = PluginReference(entry, wrapper.offset, wrapper.path, '', 'CLAP', platform_for_path(wrapper.path))
+            matches = target_candidates(reference, catalog, wrapper, info)
+            if len(matches) != 1 or matches[0]['identity_match'] != 'mapped_saturn_2':
+                raise ValueError('Saturn conversion requires one matching VST3 class in the catalog')
+            destination = local_vst3_path(matches[0])
+            if not destination:
+                raise ValueError('The matching Saturn 2 VST3 is unavailable on this computer')
+            replacements[wrapper.event_index] = saturn_preset.vst3_wrapper_fields(wrapper, destination)
+            edits.append({'event_index': wrapper.event_index, 'from': wrapper.path, 'to': destination,
+                          'operation': 'experimental_saturn_clap_to_vst3', 'parameter_sha256': info['parameter_sha256'],
+                          'target_cid': info['vst3_cid'], 'automation': 'unchanged, mapping unverified'})
+            continue
+        if wrapper.format != 'VST3':
+            continue
+        reference = PluginReference(entry, wrapper.offset, wrapper.path, '', 'VST3', platform_for_path(wrapper.path))
+        matches = target_candidates(reference, catalog, wrapper)
+        if len(matches) != 1:
+            continue
+        destination = vst3_destination(matches[0])
+        if not destination or destination == wrapper.path:
+            continue
+        changes[wrapper.event_index] = destination
+        edits.append({'event_index': wrapper.event_index, 'from': wrapper.path, 'to': destination,
+                      'plugin_id': wrapper.identifier, 'state_sha256': wrapper.metadata()['state_field_sha256']})
+    if convert_saturn and not replacements:
+        raise ValueError('No supported Saturn 2 CLAP instance to convert')
+    if not changes and not replacements:
+        raise ValueError('No new paths with unique matching VST3 IDs and locally present targets')
+    chunk = next(c for c in chunks if c.tag == 'FLdt')
+    body = flp.render_stream(stream, changes)
+    if replacements:
+        before = list(flp.events(body))
+        payloads = {i: struct.pack('<I', 12) + b''.join(struct.pack('<IQ', key, len(value)) + value
+                    for key, value in fields.items()) for i, fields in replacements.items()}
+        body = b''.join(event.render(payloads.get(i)) for i, event in enumerate(before))
+        after = list(flp.events(body))
+        if len(before) != len(after):
+            raise ValueError('Saturn conversion changed the event count')
+        for i, event in enumerate(after):
+            if i in replacements:
+                record = flp.parse_wrapper(after, i)
+                if record.format != 'VST3' or record.fields != replacements[i]:
+                    raise ValueError('Failed to verify the converted VST3 wrapper')
+            elif event.render() != before[i].render():
+                raise ValueError('Saturn conversion changed an unrelated event')
+    start = chunk.payload_offset
+    result = data[:start-4] + struct.pack('<I', len(body)) + body + data[start+len(chunk.payload):]
+    parse_stream(parse_flp_container(result))
+    receipt = write_project_copy(source, output, result, expected_source_sha256=sha256(data).hexdigest())
+    return {'operation': 'experimental_saturn_conversion' if replacements else 'vst3_path_relink',
+            'changes': edits, 'host_validation': 'not_run', 'format_changes': len(replacements), 'copy': receipt}
+
+
+def plan_readiness_gates(
+    name_matches: list[dict[str, object]],
+    format_matches: list[dict[str, object]],
+    target_format: str | None,
+) -> dict[str, dict[str, str]]:
+    if len(format_matches) == 1 and format_matches[0].get('identity_match') == 'exact_vst3_guid':
+        identity_status = 'exact_vst3_guid'
+        identity_evidence = 'FL wrapper field 52 matches the catalog VST3 class identifier.'
+    elif len(format_matches) == 1 and format_matches[0].get('identity_match') == 'mapped_saturn_2':
+        identity_status = 'mapped_saturn_2'
+        identity_evidence = 'Recognized CLAP state and the Saturn 2 VST3 class ID.'
+    elif not name_matches:
+        identity_status = "unresolved"
+        identity_evidence = "No product-name candidate was found in the target catalog."
+    elif len(name_matches) > 1:
+        identity_status = "ambiguous"
+        identity_evidence = "Multiple product-name candidates need manual identity review."
+    else:
+        identity_status = "manual_review_required"
+        identity_evidence = "Only a product display-name match exists; source and target unique IDs were not compared."
+
+    if not name_matches:
+        format_status = "not_assessed"
+    elif target_format is None:
+        format_status = "not_selected"
+    elif not format_matches:
+        format_status = "unavailable"
+    else:
+        format_status = "candidate_found"
+
+    if not name_matches:
+        binary_status = "no_candidate"
+    elif target_format is not None and not format_matches:
+        binary_status = "requested_format_unavailable"
+    elif not format_matches:
+        binary_status = "unknown"
+    else:
+        existence = [candidate.get("binary_exists") for candidate in format_matches]
+        if any(value is True for value in existence):
+            binary_status = "present"
+        elif existence and all(value is False for value in existence):
+            binary_status = "missing"
+        else:
+            binary_status = "unknown"
+
+    if not format_matches:
+        state_status = "not_assessed"
+        state_evidence = "No target candidate in the requested format is available for assessment."
+    elif target_format is None:
+        state_status = "target_format_not_selected"
+        state_evidence = "Choose a destination format before assessing state translation."
+    elif identity_status == 'mapped_saturn_2':
+        state_status = 'preset_only'
+        state_evidence = 'The source state supports standalone Saturn 2 preset export.'
+    elif any(candidate.get("format_change") for candidate in format_matches):
+        state_status = "translator_unavailable"
+        state_evidence = "No validated plugin-specific state translator is registered."
+    else:
+        state_status = "unverified"
+        state_evidence = "The target has not loaded and validated the saved state."
+
+    return {
+        "plugin_identity": {"status": identity_status, "evidence": identity_evidence},
+        "requested_format": {
+            "status": format_status,
+            "evidence": "Format candidates come from the supplied target catalog; host support is not inferred.",
+        },
+        "target_binary": {
+            "status": binary_status,
+            "evidence": "Filesystem presence is taken only from the target catalog record.",
+        },
+        "state_translation": {"status": state_status, "evidence": state_evidence},
+        "project_writer": {
+            "status": "unavailable",
+            "evidence": "Only a recognized VST3 wrapper with an exact ID can be relinked.",
+        },
+        "host_validation": {
+            "status": "not_run",
+            "evidence": "This plan cannot check the loaded state or playback in FL Studio.",
+        },
+    }
+
+
+def conversion_plan(report: dict[str, object], target_format: str | None = None) -> dict[str, object]:
+    jobs = []
+    projects = report.get("projects", [])
+    if not isinstance(projects, list):
+        projects = []
+
+    for project in projects:
+        if not isinstance(project, dict):
+            continue
+        references = project.get("references", [])
+        if not isinstance(references, list):
+            continue
+        for reference in references:
+            if not isinstance(reference, dict):
+                continue
+            candidates = reference.get("target_candidates", [])
+            if not isinstance(candidates, list):
+                candidates = []
+            name_matches = [candidate for candidate in candidates if isinstance(candidate, dict)]
+            format_matches = [
+                candidate
+                for candidate in name_matches
+                if target_format is None or str(candidate.get("format", "")).casefold() == target_format.casefold()
+            ]
+
+            gates = plan_readiness_gates(name_matches, format_matches, target_format)
+            exact = gates['plugin_identity']['status'] == 'exact_vst3_guid'
+            experimental_target = None
+            wrapper = reference.get('wrapper') or {}
+            preset = wrapper.get('preset_export') if isinstance(wrapper, dict) else None
+            if not name_matches:
+                status = "no_name_match"
+                reason = "No matching class ID or product-name candidate was found."
+            elif target_format is None:
+                status = "target_format_not_selected"
+                reason = "Name candidates exist, but no destination format was requested."
+            elif not format_matches:
+                status = "requested_format_unavailable"
+                reason = "Name candidates exist, but none use the requested target format."
+            elif len(format_matches) > 1:
+                status = 'ambiguous_target'
+                reason = 'Multiple destination entries match the requested format.'
+            elif all(candidate.get("binary_exists") is False for candidate in format_matches):
+                status = "target_binary_missing"
+                reason = "The matching target entries are marked as missing from their indexed paths."
+            elif gates['target_binary']['status'] == 'unknown':
+                status = 'target_binary_unknown'
+                reason = 'The catalog does not confirm target presence.'
+            elif exact and reference.get('wrapper'):
+                destination = vst3_destination(format_matches[0])
+                gates['project_writer'] = {'status': 'path_only', 'evidence': 'Wrapper v12 VST3 path relink only.'}
+                if not destination:
+                    status = 'target_not_local'
+                    reason = 'The catalog path could not be confirmed on this computer.'
+                elif destination == reference.get('path'):
+                    status = 'already_linked'
+                    reason = 'VST3 class ID and path already match.'
+                else:
+                    status = 'relink_available'
+                    reason = 'The VST3 class ID matches and the local path differs. Host validation is pending.'
+            elif (preset and target_format.casefold() == 'vst3'
+                  and catalog_guid(format_matches[0]) == str(UUID(preset['vst3_cid'])).upper()):
+                status = 'preset_export_available'
+                reason = 'Export a separate preset or try relink --convert-saturn. FL Studio playback and automation remain unverified.'
+                gates['state_translation'] = {'status': 'preset_only', 'evidence': reason}
+                gates['plugin_identity'] = {'status': 'mapped_saturn_2',
+                                            'evidence': 'Recognized CLAP state and the Saturn 2 VST3 class ID.'}
+                experimental_target = local_vst3_path(format_matches[0])
+                if experimental_target and len(projects) == 1:
+                    gates['project_writer'] = {'status': 'experimental_opt_in',
+                                               'evidence': 'Windows Saturn 2.1.3 layout. Automation mapping unverified.'}
+            elif any(candidate.get("format_change") for candidate in format_matches):
+                status = "blocked_unknown_state"
+                reason = "A format translator and validated plugin state mapping are not available."
+            else:
+                status = "blocked_unverified_identity"
+                reason = "A structured wrapper and matching VST3 ID are required to relink."
+
+            if len(projects) != 1 and status in {'relink_available', 'preset_export_available'}:
+                status = 'multiple_projects'
+                reason = 'Select one standalone FLP or a ZIP containing exactly one FLP before writing.'
+                gates['project_writer'] = {'status': 'unavailable', 'evidence': reason}
+
+            jobs.append(
+                {
+                    "project_entry": project.get("entry"),
+                    "source_offset": reference.get("offset"),
+                    "source_path": reference.get("path"),
+                    "source_plugin": reference.get("plugin_name"),
+                    "wrapper": reference.get('wrapper'),
+                    "source_format": reference.get("format"),
+                    "target_format_requested": target_format,
+                    "status": status,
+                    "reason": reason,
+                    'experimental_saturn_target': experimental_target if len(projects) == 1 else None,
+                    "target_candidates": format_matches,
+                    "requires_manual_identity_review": bool(name_matches) and gates['plugin_identity']['status']
+                    not in {'exact_vst3_guid', 'mapped_saturn_2'},
+                    "readiness_gates": gates,
+                    "conversion_ready": False,
+                }
+            )
+
+    plan = {
+        "plan_version": 1,
+        "input": report.get("input"),
+        "target_format": target_format,
+        "mode": "dry-run",
+        "job_basis": "one job per readable path reference; not distinct plugin instances",
+        "project_modified": False,
+        "conversion_ready": False,
+        "job_count": len(jobs),
+        'status_counts': dict(Counter(job['status'] for job in jobs)),
+        "jobs": jobs,
+        "limitations": [
+            "Display names alone do not establish identity. VST3 paths require a matching class ID.",
+            "No FLP fields or plugin state are rewritten by this plan command.",
+            "Project-level host validation is pending. A separate preset export does not update automation or replace a wrapper.",
+            "Readable path references may repeat or represent wrapper plugins, so job count is not a guaranteed unique instance count.",
+        ],
+    }
+    archive = report.get("archive")
+    if isinstance(archive, dict):
+        plan["archive"] = archive
+    return plan
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    # Preserve the simple `pluginconverter.py project.flp` form as an alias for inspect.
+    if raw_args and raw_args[0] not in {"inspect", "inventory", "plan", "relink", "export-saturn", "-h", "--help", "--version"}:
+        raw_args.insert(0, "inspect")
+
+    parser = argparse.ArgumentParser(description="Inspect FL Studio projects, relink VST3 paths and export Saturn 2 presets.")
+    parser.add_argument('--version', action='version', version=f'pluginconverter {VERSION}')
+    commands = parser.add_subparsers(dest="command", required=True)
+    preset = commands.add_parser('export-saturn', help='Export Saturn 2 CLAP state to .vstpreset or experimental .ffp')
+    preset.add_argument('project', type=Path)
+    preset.add_argument('--template', type=Path, help='Saturn 2 factory Default Setting.ffp for .ffp output only')
+    preset.add_argument('--event-index', type=int)
+    preset.add_argument('--output', '-o', type=Path, required=True)
+    relink = commands.add_parser('relink', help='Create a new copy with matching local VST3 paths')
+    relink.add_argument('--convert-saturn', action='store_true', help='Experimentally replace supported Saturn 2 CLAP instances with VST3. Verify playback and automation in FL Studio.')
+    relink.add_argument('project', type=Path)
+    relink.add_argument('--targets', type=Path, required=True)
+    relink.add_argument('--output', '-o', type=Path, required=True, help='New .flp or .zip, same type as source')
+    inspect_parser = commands.add_parser("inspect", help="Report plugin references in an FL Studio project or archive")
+    inspect_parser.add_argument("project", type=Path, help="An FL Studio .flp file or a .zip containing .flp files")
+    inspect_parser.add_argument("--targets", type=Path, help="JSON plugin catalog to compare by product and vendor name")
+    inspect_parser.add_argument("--output", "-o", type=Path, help="Write JSON report to this path instead of stdout")
+    inventory_parser = commands.add_parser("inventory", help="Discover local plugins using standard folders")
+    inventory_parser.add_argument('--fl-database', type=Path, help='Read the local FL Studio Plugin database folder too')
+    inventory_parser.add_argument("--root", type=Path, action="append", default=[], help="Additional plugin folder to scan; may be repeated")
+    inventory_parser.add_argument("--output", "-o", type=Path, help="Write JSON catalog to this path instead of stdout")
+    plan_parser = commands.add_parser("plan", help="Create a no-write conversion readiness plan")
+    plan_parser.add_argument("project", type=Path, help="An FL Studio .flp file or a .zip containing .flp files")
+    plan_parser.add_argument("--targets", type=Path, required=True, help="JSON plugin catalog to compare by product and vendor name")
+    plan_parser.add_argument("--to-format", help="Limit candidates to a destination format, such as VST3 or CLAP")
+    plan_parser.add_argument("--output", "-o", type=Path, help="Write JSON plan to this path instead of stdout")
+    args = parser.parse_args(raw_args)
+
+    try:
+        if args.output and args.command in {"inspect", "plan"}:
+            protected_inputs = [args.project]
+            if args.targets is not None:
+                protected_inputs.append(args.targets)
+            reject_output_aliases(args.output, protected_inputs)
+
+        if args.command == 'export-saturn':
+            print(json.dumps(export_saturn(args.project, args.template, args.output, args.event_index), indent=2))
+            return 0
+        if args.command == 'relink':
+            receipt = relink_project(args.project, args.targets, args.output, convert_saturn=args.convert_saturn)
+            print(json.dumps(receipt, indent=2))
+            return 0
+        if args.command == "inspect":
+            report = report_for(args.project, args.targets)
+        elif args.command == "inventory":
+            report = inventory_plugins(args.root, args.fl_database)
+        else:
+            report = conversion_plan(report_for(args.project, args.targets), args.to_format)
+    except (OSError, zipfile.BadZipFile, ValueError, RuntimeError) as error:
+        print(f"pluginconverter: {error}", file=sys.stderr)
+        return 2
+
+    try:
+        if args.output:
+            if args.output.suffix.casefold() in {'.flp', '.zip', '.vstpreset', '.ffp'}:
+                raise ValueError('Choose a JSON report path, not a project, archive or preset.')
+            args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            label = {"inventory": "catalog", "plan": "plan", "inspect": "report"}[args.command]
+            print(f"Wrote {label} to {args.output}")
+        else:
+            print(json.dumps(report, indent=2))
+    except (OSError, ValueError) as error:
+        print(f"pluginconverter: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

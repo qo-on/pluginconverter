@@ -1,0 +1,17 @@
+pluginconverter 0.1.0 preview for Windows x64
+
+1. Extract the entire ZIP. Keep pluginconverter.exe beside its _internal folder.
+2. Drop one .flp or zipped FL Studio project onto pluginconverter.exe. You can also
+   double-click the program and drag the project into the console window.
+3. Review the proposed VST3 paths. If you see a Saturn 2 replacement prompt,
+   enter Y to try the experimental VST3 replacement. Enter Y again to save
+   the new project. Pressing Enter at the first prompt leaves Saturn as CLAP.
+4. A separate prompt can also export a .vstpreset for manual import. Exporting
+   that file alone leaves the project unchanged. Keep the original project.
+
+Check routing, automation, missing plugins and playback in FL Studio. The
+preview cannot validate an entire mix. Only open trusted projects and use
+plugins you trust. No plugin or FL Studio installation is bundled.
+
+For command-line options, open PowerShell here and run .\pluginconverter.exe --help
+Third-party runtime notices are included in THIRD-PARTY.txt.

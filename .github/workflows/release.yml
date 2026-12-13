@@ -1,0 +1,68 @@
+name: Test and package pluginconverter
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ['3.10', '3.12']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -B -S -W error -m unittest discover -s tests
+      - run: python -B -S tests/check_release.py pluginconverter.py
+
+  package:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: 'python -m pip install --only-binary=:all: -r requirements-build.txt'
+      - run: python -B -S build_release.py dist
+      - run: python -B build_windows.py dist
+      - run: python -B -S verify_release.py dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pluginconverter-downloads
+          path: dist/*
+          if-no-files-found: error
+
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: pluginconverter-downloads
+          path: dist
+      - name: Prepare a draft preview for the matching tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF_NAME" = "$(python3 -B -c 'import pluginconverter; print("v" + pluginconverter.VERSION)')"
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --draft --prerelease --title "pluginconverter $GITHUB_REF_NAME" --notes-file RELEASE.md
