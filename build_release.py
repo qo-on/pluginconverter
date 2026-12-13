@@ -12,7 +12,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 CORE = ('pluginconverter.py', 'flp_events.py', 'package_copy.py', 'saturn_preset.py', 'fl_database.py',
         'native_fl.py', 'vst3_preset.py', 'preset_transfer.py', 'vst3_probe.py')
-EXTRAS = ('README.md', 'CONVERSION-ARCHITECTURE.md', 'build_release.py',
+EXTRAS = ('README.md', 'README.ru.md', 'CONVERSION-ARCHITECTURE.md', 'build_release.py',
           'windows_console.py', 'build_windows.py', 'requirements-build.txt', 'WINDOWS.txt', 'RELEASE.md',
           'CHANGELOG.md', '.gitignore', '.gitattributes', '.github/workflows/release.yml',
           '.github/ISSUE_TEMPLATE/bug_report.md', 'tests/check_release.py', 'verify_release.py')

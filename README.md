@@ -1,5 +1,7 @@
 # pluginconverter for FL Studio
 
+**English** · [Русский](README.ru.md)
+
 pluginconverter replaces unsupported CLAP and Audio Unit (AU) plugins in FL Studio `.flp` and `.zip` projects with installed VST3 versions of the same plugins while preserving the preset for supported conversions.
 
 [Download for Windows x64](https://github.com/qo-on/pluginconverter/releases/download/v0.3.0/pluginconverter-0.3.0-windows-x64.zip) · [All v0.3.0 downloads](https://github.com/qo-on/pluginconverter/releases/tag/v0.3.0) · [Test results](CONVERSION-ARCHITECTURE.md)
