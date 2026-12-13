@@ -1,13 +1,24 @@
-pluginconverter 0.1.0 preview for Windows x64
+pluginconverter 0.2.0 preview for Windows x64
 
-1. Extract the entire ZIP. Keep pluginconverter.exe beside its _internal folder.
-2. Drop one .flp or zipped FL Studio project onto pluginconverter.exe. You can also
-   double-click the program and drag the project into the console window.
-3. Review the proposed VST3 paths. If you see a Saturn 2 replacement prompt,
-   enter Y to try the experimental VST3 replacement. Enter Y again to save
-   the new project. Pressing Enter at the first prompt leaves Saturn as CLAP.
-4. A separate prompt can also export a .vstpreset for manual import. Exporting
-   that file alone leaves the project unchanged. Keep the original project.
+Extract the entire ZIP. Both programs need the _internal folder beside them.
+
+pluginconverter.exe
+
+Drop an FLP, FST or zipped project onto the converter. It scans this computer
+on every run. Review each path and confirm the save prompt to create a copy.
+Enter skips optional changes. The original file stays in place.
+
+pluginscanner.exe
+
+Double-click to review the plugins found. Drop a custom plugin folder onto
+the scanner to include it in future scans. Type reset to clear custom folders.
+Reports and folder choices stay under %LOCALAPPDATA%\pluginconverter.
+For missing IDs, run Find installed plugins in FL Studio and scan again.
+
+Exact matches keep saved plugin data. Approve filename-only suggestions only
+when you recognize the installation. A replacement FST supplies its own settings.
+To try Saturn 2 CLAP to VST3, answer Y at its separate conversion prompt.
+Exporting a preset alone leaves the project unchanged.
 
 Check routing, automation, missing plugins and playback in FL Studio. The
 preview cannot validate an entire mix. Only open trusted projects and use

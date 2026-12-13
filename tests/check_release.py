@@ -39,6 +39,8 @@ def check(program):
 
         assert run('--version').strip() == f'pluginconverter {VERSION}'.encode()
         assert b'export-saturn' in run('--help') and b'--convert-saturn' in run('relink', '--help')
+        assert b'--root' in run('coverage', '--help') and b'--replace-with' in run('relink', '--help')
+        assert b'--root' in run('scan', '--help')
         if program.suffix.lower() == '.exe':
             assert b'PyInstaller bootloader' in run('--licenses')
 
@@ -92,6 +94,11 @@ def check(program):
             with zipfile.ZipFile(output) as archive:
                 assert archive.read('samples/\u97f3.wav') == bytes(range(256))
                 assert (saved[48:3876] if convert else state) in archive.read('song.flp')
+            if convert:
+                recovered = root / 'Recovered.vstpreset'
+                index = str(result[1]['wrapper']['event_index'])
+                run('export-vst3', output, '--event-index', index, '-o', recovered)
+                assert recovered.read_bytes() == saved
             before = output.read_bytes()
             run(*args, expected=2)
             assert output.read_bytes() == before

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 preview
+
+- Added a Windows scanner, automatic project scans, remembered custom folders and local coverage reports.
+- Added same-format relinking for recognized VST2 and CLAP wrappers, VST3 instruments and FL preset files.
+- Added checks for native FL plugin names, preset recovery for supported VST3 states and explicit replacement using a saved instance.
+- Added a separate confirmation for unique filename suggestions when class metadata is missing.
+
 ## 0.1.0 preview
 
 - Added Windows drag-and-drop review, explicit prompts for each output and numbered filenames for existing copies.

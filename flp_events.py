@@ -1,4 +1,4 @@
-"""FLdt event framing and the observed version 12 Fruity Wrapper layout."""
+"""FLdt event framing, saved Fruity Wrapper instances and FL database stubs."""
 
 from dataclasses import dataclass
 from hashlib import sha256
@@ -81,22 +81,33 @@ class Wrapper:
     def offset(self):
         return self.event.start + self.path_start
 
+    @property
+    def role(self):
+        return 'Generators' if self.fields[50][0] in (4, 8, 12) else 'Effects'
+
+    @property
+    def version(self):
+        return self.event.payload[0]
+
     def metadata(self):
-        state = self.fields[53]
+        state = self.fields.get(53, b'')
         return {
             'event_index': self.event_index, 'event_offset': self.event.offset,
-            'slot_index': self.slot, 'wrapper_version': 12,
+            'slot_index': self.slot, 'wrapper_version': self.version, 'role': self.role,
+            'has_saved_state': bool(state),
             'name': self.fields[54].decode('utf-8', 'replace'),
             'vendor': self.fields[56].decode('utf-8', 'replace'),
             'plugin_id': self.identifier,
-            'plugin_id_namespace': 'FL VST3 GUID' if self.format == 'VST3' else 'FL CLAP field 58',
+            'plugin_id_namespace': {'VST3': 'FL VST3 GUID', 'VST2': 'VST2 unique ID',
+                                    'CLAP': 'FL CLAP field 58'}[self.format],
             'state_field_bytes': len(state), 'state_field_sha256': sha256(state).hexdigest(),
             'state_marker': 'FFBS' if state[4:8] == b'FFBS' else None,
         }
 
     def replace_path(self, path: str) -> bytes:
-        if self.format != 'VST3' or not path.lower().endswith('.vst3') or '\x00' in path:
-            raise ValueError('Only a VST3 path can be relinked')
+        suffixes = {'VST3': ('.vst3',), 'VST2': ('.vst', '.dll', '.so'), 'CLAP': ('.clap',)}
+        if not path.lower().endswith(suffixes[self.format]) or '\x00' in path:
+            raise ValueError('A path relink must keep the plugin format')
         raw = path.encode('utf-8')
         data = self.event.payload
         i = self.path_start
@@ -106,7 +117,7 @@ class Wrapper:
 def parse_wrapper(stream: list[Event], index: int) -> Wrapper:
     event = stream[index]
     data = event.payload
-    if data[:4] != b'\x0c\0\0\0':
+    if data[:4] not in (b'\x0c\0\0\0', b'\x08\0\0\0'):
         raise ValueError('Unknown Fruity Wrapper version')
     fields = {}
     cursor = 4
@@ -121,14 +132,26 @@ def parse_wrapper(stream: list[Event], index: int) -> Wrapper:
             path_start = cursor
         fields[key] = data[cursor:cursor+size]
         cursor += size
-    if not {50, 53, 54, 55, 56} <= fields.keys() or len(fields[50]) != 16:
+    if not {50, 54, 55, 56} <= fields.keys() or len(fields[50]) != 16:
         raise ValueError('Incomplete wrapper')
+    if data[0] == 12 and 53 not in fields:
+        raise ValueError('Missing saved state')
+    if data[0] == 8 and set(fields) - {2, 50, 51, 52, 54, 55, 56, 58}:
+        raise ValueError('Expected a database identity stub')
     path = fields[55].decode('utf-8')
     kind = int.from_bytes(fields[50][:4], 'little')
-    if kind == 7 and path.lower().endswith('.vst3') and 52 in fields and 58 not in fields:
+    keys = fields.keys() & {51, 52, 58}
+    if kind in (7, 8) and path.lower().endswith('.vst3') and keys == {52}:
         fmt = 'VST3'
         identity = str(UUID(bytes_le=fields[52])).upper()
-    elif kind == 11 and path.lower().endswith('.clap') and 58 in fields and 52 not in fields:
+        if not UUID(identity).int:
+            raise ValueError('Empty VST3 class')
+    elif kind in (3, 4) and path.lower().endswith(('.dll', '.vst', '.so')) and keys == {51}:
+        if len(fields[51]) != 4 or fields[51] in (bytes(4), b'\xff'*4):
+            raise ValueError('Missing VST2 unique ID')
+        fmt = 'VST2'
+        identity = fields[51][::-1].hex().upper()
+    elif kind in (11, 12) and path.lower().endswith('.clap') and keys == {58}:
         fmt = 'CLAP'
         identity = fields[58].decode('utf-8')
     else:
@@ -145,12 +168,11 @@ def wrappers(stream: list[Event]):
     for i, event in enumerate(stream):
         if event.tag != 213:
             continue
-        context = stream[max(0, i-6):i]
-        if [x.tag for x in context[-5:]] == [201, 212, 155, 128, 41]:
-            context = context[-5:]
-        elif [x.tag for x in context] != [201, 212, 203, 155, 128, 41]:
+        start = next((j for j in range(i-1, max(-1, i-7), -1) if stream[j].tag == 201), None)
+        if start is None or stream[start].payload != 'Fruity Wrapper\0'.encode('utf-16le'):
             continue
-        if context[0].payload != 'Fruity Wrapper\0'.encode('utf-16le'):
+        tags = [x.tag for x in stream[start+1:i]]
+        if tags not in ([212, 155, 128, 41], [212, 203, 155, 128, 41], [212], [212, 203]):
             continue
         try:
             yield parse_wrapper(stream, i)
@@ -186,7 +208,7 @@ def mixer_hints(stream: list[Event], records) -> dict[int, dict]:
 
 def waves_product(wrapper: Wrapper) -> dict | None:
     """Read the WaveShell preset header only when its subcomponent agrees with the CID."""
-    if (wrapper.format != 'VST3' or wrapper.fields[56] != b'Waves'
+    if (wrapper.format != 'VST3' or 53 not in wrapper.fields or wrapper.fields[56] != b'Waves'
             or not wrapper.fields[54].startswith(b'WaveShell')):
         return None
     state = wrapper.fields[53]

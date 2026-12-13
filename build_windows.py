@@ -51,6 +51,7 @@ def build(destination, single_file=False):
                     if path.is_file():
                         archive.write(path, path.relative_to(folder.parent))
                 archive.write(ROOT / 'WINDOWS.txt', 'pluginconverter/START-HERE.txt')
+                archive.write(built, 'pluginconverter/pluginscanner.exe')
                 archive.write(notices, 'pluginconverter/THIRD-PARTY.txt')
     print(target)
 

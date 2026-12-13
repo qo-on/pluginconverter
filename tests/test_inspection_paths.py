@@ -67,6 +67,8 @@ class InspectionPathTests(unittest.TestCase):
 
         output = io.StringIO()
         with (
+            patch.object(pluginconverter, 'default_database', return_value=None),
+            patch.object(pluginconverter, 'saved_roots', return_value=[]),
             patch.object(pluginconverter, "standard_plugin_roots", return_value=[]),
             patch.object(pluginconverter.os, "walk", walk),
             patch.object(Path, "is_dir", return_value=True),

@@ -1,6 +1,6 @@
 # pluginconverter conversion architecture
 
-The pluginconverter v0.1.0 prerelease can relink VST3 plugins in a new FL Studio project copy. The default operation preserves each plugin format and saved state. Standalone preset export leaves the original instance in place. The optional `--convert-saturn` operation replaces supported Saturn 2 CLAP wrappers in a new project copy.
+Version 0.2.0 relinks VST3, VST2 and CLAP paths in a copy. The default operation preserves plugin formats and saved states. Standalone preset export leaves the original instance in place. The optional `--convert-saturn` operation translates one CLAP layout. Explicit `--replace-with` substitutions use the replacement's settings and retain the receiving slot's host fields.
 
 Inspection and planning can cover several FLP files in one ZIP. Relinking and preset export each require exactly one FLP, either standalone or in a ZIP.
 
@@ -23,11 +23,12 @@ pluginconverter checks chunk boundaries and requires one `FLhd` header, one `FLd
 
 Event tags 0 through 63 carry one byte, 64 through 127 carry two and 128 through 191 carry four. Higher tags use a variable-length unsigned byte count. The writer preserves the original length encoding when the payload size stays the same and leaves unknown events intact.
 
-pluginconverter recognizes Fruity Wrapper version 12 by the tag sequence `201, 212, [203], 155, 128, 41, 213`. Tag 203 is optional. Tag 201 names the wrapper in UTF-16LE. Tag 213 contains the version and a series of fields with little-endian 32-bit keys and 64-bit lengths.
+The reader recognizes `201, 212, [203], [155, 128, 41], 213`. Tag 201 names Fruity Wrapper in UTF-16LE. Tag 213 contains the version and a series of fields with little-endian 32-bit keys and 64-bit lengths. Version 12 requires a state field. Version 8 support is limited to identity records without saved state.
 
 | Wrapper field | Meaning in the supported layouts |
 | --- | --- |
-| 50 | The first word distinguishes VST3 effects (7) from CLAP (11) |
+| 50 | Effect and generator class pairs for VST2 (3/4), VST3 (7/8) and CLAP (11/12) |
+| 51 | VST2 four-byte ID, stored little-endian |
 | 52 | VST3 class ID in little-endian GUID form |
 | 53 | Saved plugin state |
 | 54, 55, 56 | Display name, UTF-8 plugin path and vendor |
@@ -39,7 +40,9 @@ The parser skips wrappers with missing required fields, duplicate keys, invalid 
 
 The scanner reads standard plugin folders, optional search roots and FL Studio database metadata. A VST3 bundle can expose several classes. The scanner records each path and class separately and excludes explicit controller classes. It can also read Audio Unit component identities. Some formats provide only filenames.
 
-pluginconverter compares the FL Studio GUID and VST3 class ID as canonical UUIDs. A relink requires a unique exact match in a trusted destination catalog. The catalog must mark the binary as present, and the absolute destination must resolve locally to a `.vst3` file or directory. A name match only suggests a candidate for review. These checks cannot verify licensing, processor compatibility or successful loading.
+The converter compares VST3 class IDs as canonical UUIDs. VST2 requires a unique ID plus matching product and vendor. CLAP identifiers are case-sensitive. The automatic writer requires a single exact match and a locally present binary. The Windows console can separately confirm a single unindexed, same-format VST3 or CLAP filename. This retains the original identifier and records the match as unverified. Neither method verifies licensing or loading.
+
+The scanner checks installed identities against FL database presets and reports native FL effects and generators separately. It reads no plugin code. Bundle metadata and database entries are combined by path and identity. A simulated move test used 57 installed database identities and synthetic saved-state wrappers. Every original wrapper payload was recoverable by restoring the original path. This verifies the file transformation only.
 
 ### Shared WaveShell installations
 

@@ -1,15 +1,15 @@
-# pluginconverter 0.1.0 preview
+# pluginconverter 0.2.0 preview
 
-Move an FL Studio project to a computer with different plugin paths. pluginconverter can create a separate copy with verified VST3 class matches and export a supported Saturn 2 CLAP state as a VST3 preset. To try the experimental in-project conversion, answer yes to the Saturn replacement prompt or add `--convert-saturn` to `relink`.
+Drop a project onto the converter to scan the current computer and repair matching VST3, VST2 and CLAP paths in a new copy. The bundled scanner remembers custom folders. This preview adds VST3 preset recovery, native FL plugin checks and an experimental option to replace an unresolved instance with a plugin you configured in FL Studio.
 
 ## Downloads
 
-- **Windows x64**. Extract `pluginconverter-0.1.0-windows-x64.zip` in full. Drop one FLP or ZIP onto `pluginconverter.exe`. The executable is unsigned and includes its Python runtime. Keep the `_internal` folder beside it.
+- **Windows x64**. Extract `pluginconverter-0.2.0-windows-x64.zip` in full. Drop an FLP, FST or ZIP onto `pluginconverter.exe`. Double-click `pluginscanner.exe` to see installed identities or drop extra plugin folders onto it. Keep `_internal` beside both unsigned executables.
 - **Python 3.10 or later**. Run `python pluginconverter.pyz --help` for the portable command line.
 - **Source**. `pluginconverter-source.zip` includes the build tools, documentation and synthetic tests.
 
-Compare your download with `SHA256SUMS.txt`. In PowerShell, run `Get-FileHash .\pluginconverter-0.1.0-windows-x64.zip -Algorithm SHA256`.
+Compare your download with `SHA256SUMS.txt`. In PowerShell, run `Get-FileHash .\pluginconverter-0.2.0-windows-x64.zip -Algorithm SHA256`.
 
 ## Before using a converted project
 
-Keep the original and verify the new copy in FL Studio. Check missing plugins, routing, automated passages and a reference render. A preset export leaves the CLAP instance in place. FL Studio playback and automation migration remain unverified. The Windows package was tested locally. Native macOS and Linux behavior still needs independent validation.
+Keep the original. Exact path repairs preserve saved settings. Manual substitutions use the replacement's settings. Only the supported Saturn 2 CLAP state has an automatic VST3 translator. Verify sound, automation and routing in FL Studio. Scanner reports contain local paths and stay on the current computer.

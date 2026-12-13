@@ -103,8 +103,8 @@ def write_project_copy(
     The caller validates FLP contents. ZIP digests refer to uncompressed bytes.
     """
     extension = source.suffix.casefold()
-    if extension not in {".flp", ".zip"} or output.suffix.casefold() != extension:
-        raise ValueError("Source and output must have the same .flp or .zip extension")
+    if extension not in {'.flp', '.fst', '.zip'} or output.suffix.casefold() != extension:
+        raise ValueError('Source and output must have the same .flp, .fst or .zip extension')
     if os.path.lexists(output):
         raise FileExistsError(f"Refusing to overwrite existing output: {output}")
     before = source.stat()

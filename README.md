@@ -1,15 +1,23 @@
 # pluginconverter for FL Studio
 
-**0.1.0 preview** | [Release notes](RELEASE.md) | [Architecture and test results](CONVERSION-ARCHITECTURE.md)
+**0.2.0 preview** | [Release notes](RELEASE.md) | [Architecture and test results](CONVERSION-ARCHITECTURE.md)
 
-pluginconverter inspects an FLP or zipped project, compares its plugins with a local inventory, and creates a separate project copy with matching VST3 paths. It also supports Saturn 2 CLAP preset export and an experimental in-project switch to Saturn 2 VST3.
+Move FL Studio projects between computers. The converter scans the destination computer, identifies installed effects and instruments, and offers to repair paths in a separate copy. It can also recover VST3 presets and replace a selected instance with settings you saved in FL Studio.
 
 ## Windows quick start
 
-1. Download the Windows x64 ZIP from GitHub Releases. Extract the entire archive and keep the `_internal` folder beside `pluginconverter.exe`. Windows may warn that the program is unsigned.
-2. Drag an FLP or zipped FL Studio project onto `pluginconverter.exe`. You can also double-click it, then drop a file into the console and press Enter. No Python installation is needed.
-3. Review the proposed replacements. To change Saturn from CLAP to VST3, answer `Y` at the experimental replacement prompt. Confirm the save prompt to create a separate copy beside the original. Pressing Enter skips each action. The program offers standalone preset export separately.
+1. Extract the full Windows x64 ZIP. Keep both EXEs beside `_internal`. The programs are unsigned and include Python.
+2. Drop an FLP, FST or zipped FL Studio project onto `pluginconverter.exe`. It scans automatically. If the project uses a custom plugin folder, drop that folder onto `pluginscanner.exe` first.
+3. Review the proposed paths. Enter skips optional actions. Confirm the save prompt to create a copy beside the original. The prompts for experimental Saturn conversion, manual replacements and preset export are separate.
 4. Open the new copy in FL Studio and verify playback, automation and routing. Missing plugins still require installation on the destination computer.
+
+## Scan a computer
+
+Double-click `pluginscanner.exe` to list plugin identities, missing files and discovery-only entries. The scanner checks FL Studio's Installed database, standard folders, Windows VST registry paths and configured search folders. It reads metadata without loading plugins. If a plugin is missing an ID, use **Options > Manage plugins > Find installed plugins** in FL Studio, then rescan.
+
+Drop extra folders onto the scanner or enter them at its prompt. Type `reset` to forget them. It saves `plugins.json`, `coverage.json` and custom folder choices under `%LOCALAPPDATA%\pluginconverter`. These reports can contain personal paths. The converter rescans on each run and only reuses the folder choices. It works without an initial scanner run.
+
+Verified identity means the saved FL database preset and the catalog agree and a local binary exists. Discovery alone cannot confirm that a plugin loads. When a single unindexed VST3 or CLAP file has the same filename, the Windows converter may offer a path-only attempt. Confirm only a trusted installation of the same product. It keeps the source ID and state. The program skips ambiguous names and shared shells.
 
 ## Command line
 
@@ -17,10 +25,11 @@ The portable edition uses Python 3.10 or newer and its standard library. Run `py
 
 ## Move a project to another computer
 
-1. On the destination computer, create an inventory. Use the first command for a folder scan. If you have a local FL Studio database, use the second command instead and adjust its path. The database supplies class IDs for many single-file VST3s that lack bundle metadata.
+1. Run `plan` or `relink` directly on the destination computer to scan automatically. To save an explicit inventory or check coverage, use the following commands. The last command overrides the detected database folder.
 
 ```sh
-python pluginconverter.py inventory -o local-plugins.json
+python pluginconverter.py scan -o local-plugins.json
+python pluginconverter.py coverage -o coverage.json
 python pluginconverter.py inventory --fl-database "$HOME/Documents/Image-Line/FL Studio/Presets/Plugin database" -o local-plugins.json
 ```
 
@@ -30,14 +39,14 @@ Add `--root "path/to/extra/plugins"` for each custom folder. Check `warnings` fo
 
 ```sh
 python pluginconverter.py inspect "My Song.zip" --targets local-plugins.json -o inspection.json
-python pluginconverter.py plan "My Song.zip" --targets local-plugins.json --to-format VST3 -o plan.json
+python pluginconverter.py plan "My Song.zip" --targets local-plugins.json -o plan.json
 ```
 
 Read `status_counts` and then `jobs`. `wrapper.event_index` identifies the saved record. `mixer_hint` gives a probable insert and a one-based slot number. Confirm these in FL Studio. Paths without a recognized wrapper provide clues only.
 
 | Status | What you can do |
 | --- | --- |
-| `relink_available` | A unique class ID points to a different local VST3 path. Run `relink` for a new copy. |
+| `relink_available` | A unique identity points to a different local path. Run `relink` for a new copy. |
 | `already_linked` | The class ID and path match. Check that the plugin loads and is activated. |
 | `preset_export_available` | Export the Saturn 2 preset. If `experimental_saturn_target` is present, you can also try an in-project conversion. |
 | `no_name_match` | Check for the correct installed class, update FL Studio's database, then rebuild the inventory. |
@@ -53,9 +62,25 @@ Other statuses include the reason and individual checks in `readiness_gates`. `c
 python pluginconverter.py relink "My Song.zip" --targets local-plugins.json -o "My Song - relinked.zip"
 ```
 
-`relink` recomputes matches from the catalog. It skips ambiguous IDs, missing binaries, opaque wrappers and format changes. It refuses to overwrite a copy or create one when no paths qualify. It checks all unrelated event and wrapper data and hashes every copied ZIP member. The JSON receipt goes to standard output. ZIP compression can change. On macOS and Linux choose an output filesystem that supports hard links.
+`relink` recomputes matches from the catalog. By default it updates same-format paths only. It skips ambiguous IDs, missing binaries and opaque wrappers. It refuses to overwrite a project copy. It checks unrelated event and wrapper data and hashes copied ZIP members. The JSON receipt goes to standard output. ZIP compression can change. On macOS and Linux choose an output filesystem that supports hard links.
 
 4. Open the copy in FL Studio. Check missing plugins, input and output routing, sidechains, automation, and a render against a reference mix. Save under a new name and reopen it before relying on the result.
+
+## Recover settings or replace a missing plugin
+
+Use `inspect` to find the wrapper event number. A `vst3_preset` entry indicates an exportable VST3 state. Export works even when the original binary is missing. Use `--event-index` to select a specific instance. A matching VST3 class is needed to use the preset.
+
+```sh
+python pluginconverter.py export-vst3 "My Song.zip" --event-index 120 -o "Recovered.vstpreset"
+```
+
+For a missing or incompatible plugin, configure a replacement in FL Studio and save an FST or an FLP containing just that external instance. In the Windows converter, enter the unresolved event number and drop the saved file at the prompt. The CLI accepts repeated `--replace-with` options.
+
+```sh
+python pluginconverter.py relink "My Song.zip" --replace-with 120 "My effect.fst" -o "My Song - replacement.zip"
+```
+
+**Experimental substitution uses the replacement's settings.** The source settings stay in the original project. Choose effects for effect slots and instruments for instrument slots. Empty database entries cannot supply settings. Verify automation links and sidechains manually. The command can also repair exact paths elsewhere in the copy.
 
 ## Change Saturn 2 to VST3 inside the project
 
@@ -88,8 +113,8 @@ python pluginconverter.py export-saturn 'My Song.zip' --template "$HOME\Document
 ## Supported formats and platforms
 
 - The Python scanner searches standard Windows, macOS and Linux plugin folders. It reads VST3 bundle classes, Audio Unit component IDs and optional FL Studio metadata. It also discovers CLAP, VST2, AAX and LV2 files or bundles. A DLL or shared object may be a helper module.
-- FL Studio project editing covers recognized Fruity Wrapper v12 VST3 paths. The Saturn 2 translator covers one CLAP state layout. AU, VST2, AAX and LV2 discovery does not enable project conversion for those formats.
-- Actual file and plugin checks ran on Windows. macOS and Linux execution still need testing. The portable core does not start FL Studio, activate plugins or scan native code.
+- Path repair covers recognized VST3, VST2 and CLAP effect and instrument wrappers. VST2 also requires a matching product and vendor. CLAP requires a matching CLAP identifier. Native FL plugin names are checked against the local database and their saved events are preserved. AU, AAX and LV2 support is limited to discovery.
+- Only the supported Saturn 2 CLAP layout has an automatic cross-format settings translator. Other replacements require a configured instance. The converter does not install plugins or verify licensing, audio equivalence or host automation.
 
 ## Optional Windows reports
 
@@ -130,7 +155,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -B -S verify_release.py dist
 ```
 
-GitHub Actions runs the synthetic suite on Windows, macOS and Linux. Pushing a version tag matching `pluginconverter.VERSION`, such as `v0.1.0`, prepares a draft prerelease after the tests and packaging checks pass. Review the attached files and release notes before publishing.
+GitHub Actions runs the synthetic suite on Windows, macOS and Linux. Pushing a version tag matching `pluginconverter.VERSION`, such as `v0.2.0`, prepares a draft prerelease after the tests and packaging checks pass. Review the attached files and release notes before publishing.
 
 ## Privacy
 

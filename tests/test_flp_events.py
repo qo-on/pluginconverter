@@ -105,7 +105,7 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(metadata["state_marker"], "FFBS")
         self.assertEqual(metadata["plugin_id_namespace"], "FL VST3 GUID")
 
-    def test_clap_is_readable_but_cannot_be_relinked(self):
+    def test_clap_path_cannot_change_format(self):
         raw = wrapper_events(wrapper_payload(CLAP))
         stream = list(events(raw))
         wrapper, = wrappers(stream)
@@ -114,9 +114,10 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(wrapper.metadata()["plugin_id_namespace"], "FL CLAP field 58")
         self.assertIsNone(wrapper.slot)
         self.assertEqual(render_stream(stream, {}), raw)
-        for path in ("C:/Echo.clap", "C:/Echo.vst3"):
-            with self.subTest(path=path), self.assertRaises(ValueError):
-                render_stream(stream, {wrapper.event_index: path})
+        changed = render_stream(stream, {wrapper.event_index: 'C:/Echo.clap'})
+        self.assertEqual(render_stream(list(events(changed)), {wrapper.event_index: wrapper.path}), raw)
+        with self.assertRaises(ValueError):
+            render_stream(stream, {wrapper.event_index: 'C:/Echo.vst3'})
 
     def test_invalid_payloads_stay_opaque(self):
         valid = wrapper_payload(VST3)

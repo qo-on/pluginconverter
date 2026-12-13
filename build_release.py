@@ -10,14 +10,15 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parent
-CORE = ('pluginconverter.py', 'flp_events.py', 'package_copy.py', 'saturn_preset.py', 'fl_database.py')
+CORE = ('pluginconverter.py', 'flp_events.py', 'package_copy.py', 'saturn_preset.py', 'fl_database.py',
+        'native_fl.py', 'vst3_preset.py')
 EXTRAS = ('README.md', 'CONVERSION-ARCHITECTURE.md', 'scan-plugins.ps1', 'validate_saturn.py', 'build_release.py',
           'windows_console.py', 'build_windows.py', 'requirements-build.txt', 'WINDOWS.txt', 'RELEASE.md',
           'CHANGELOG.md', '.gitignore', '.gitattributes', '.github/workflows/release.yml',
           '.github/ISSUE_TEMPLATE/bug_report.md', 'tests/check_release.py', 'verify_release.py')
 TESTS = ('test_fl_database', 'test_flp_events', 'test_inspection_paths', 'test_package_copy',
          'test_platform_paths', 'test_pluginconverter', 'test_relink', 'test_saturn_preset', 'test_wrapper_metadata',
-         'test_guided')
+         'test_guided', 'test_native_fl', 'test_vst3_preset', 'test_mixed')
 
 
 def build_archive(path, members):

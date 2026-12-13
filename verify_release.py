@@ -2,6 +2,8 @@
 
 import argparse
 from hashlib import sha256
+import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -41,13 +43,35 @@ def verify(folder):
                     if set(names) != {*CORE, '__main__.py'}:
                         raise ValueError('Unexpected portable files')
                 else:
-                    allowed = {'pluginconverter/pluginconverter.exe', 'pluginconverter/START-HERE.txt', 'pluginconverter/THIRD-PARTY.txt'}
+                    allowed = {'pluginconverter/pluginconverter.exe', 'pluginconverter/pluginscanner.exe',
+                               'pluginconverter/START-HERE.txt', 'pluginconverter/THIRD-PARTY.txt'}
                     if not allowed.issubset(names) or any(n not in allowed and not n.startswith('pluginconverter/_internal/') for n in names):
                         raise ValueError('Unexpected Windows files')
                     archive.extractall(root / 'windows')
         smoke = root / 'source' / 'pluginconverter' / 'tests' / 'check_release.py'
         for command in (portable, root / 'windows' / 'pluginconverter' / 'pluginconverter.exe'):
             subprocess.run([sys.executable, '-E', '-B', '-S', smoke, command], cwd=root, check=True)
+        scanner = root / 'windows' / 'pluginconverter' / 'pluginscanner.exe'
+        custom = root / 'Custom plugins'
+        custom.mkdir()
+        sample = custom / 'Scanner check.clap'
+        sample.touch()
+        profile = root / 'profile'
+        # Windows can report NUL as a console. A redirected file models a non-interactive scan.
+        with tempfile.TemporaryFile() as answers:
+            subprocess.run([scanner, custom], cwd=root, env={**os.environ, 'LOCALAPPDATA': str(profile)},
+                           stdin=answers, stdout=subprocess.DEVNULL, check=True, timeout=120)
+        catalog = json.loads((profile / 'pluginconverter' / 'plugins.json').read_text(encoding='utf-8'))
+        if not any(row['binary_path'] == str(sample) for row in catalog['plugins']):
+            raise ValueError('Scanner did not discover the custom plugin folder')
+        with tempfile.TemporaryFile() as log:
+            subprocess.run([scanner.with_name('pluginconverter.exe'), 'scan'], cwd=root,
+                           env={**os.environ, 'LOCALAPPDATA': str(profile)}, stdin=subprocess.DEVNULL,
+                           stdout=log, check=True, timeout=120)
+            log.seek(0)
+            rescanned = json.load(log)
+        if not any(row['binary_path'] == str(sample) for row in rescanned['plugins']):
+            raise ValueError('Converter did not reuse the scanner folder')
     lines = [f'{sha256(path.read_bytes()).hexdigest()}  {path.name}\n' for path in assets]
     sums.write_text(''.join(lines), encoding='ascii', newline='\n')
     print(''.join(lines))
