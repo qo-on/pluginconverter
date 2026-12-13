@@ -41,6 +41,7 @@ def check(program):
         assert b'export-saturn' in run('--help') and b'--convert-saturn' in run('relink', '--help')
         assert b'--root' in run('coverage', '--help') and b'--replace-with' in run('relink', '--help')
         assert b'--root' in run('scan', '--help')
+        assert b'--try-installed' in run('convert', '--help')
         if program.suffix.lower() == '.exe':
             assert b'PyInstaller bootloader' in run('--licenses')
 
@@ -103,6 +104,13 @@ def check(program):
             run(*args, expected=2)
             assert output.read_bytes() == before
         assert source.read_bytes() == original
+        copy = root / 'Format conversion.zip'
+        receipt = json.loads(run('convert', source, '--targets', targets, '-o', copy))
+        assert receipt['format_changes'] == 1 and not receipt['skipped']
+        assert receipt['changes'][-1]['verification'] == 'source_state_reconstructed'
+        with zipfile.ZipFile(copy) as archive:
+            assert archive.read('samples/\u97f3.wav') == bytes(range(256))
+            assert values in archive.read('song.flp')
     print(f'{program.name} passed release checks')
 
 

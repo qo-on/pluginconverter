@@ -1,6 +1,6 @@
-pluginconverter 0.2.0 preview for Windows x64
+pluginconverter 0.3.0 preview for Windows x64
 
-Extract the entire ZIP. Both programs need the _internal folder beside them.
+Extract the entire ZIP. Keep the _internal folder beside pluginconverter.exe.
 
 pluginconverter.exe
 
@@ -8,17 +8,17 @@ Drop an FLP, FST or zipped project onto the converter. It scans this computer
 on every run. Review each path and confirm the save prompt to create a copy.
 Enter skips optional changes. The original file stays in place.
 
-pluginscanner.exe
+If a plugin is missing, add its folder in FL Studio's plugin manager, run
+Find installed plugins and drop your project onto the converter again.
 
-Double-click to review the plugins found. Drop a custom plugin folder onto
-the scanner to include it in future scans. Type reset to clear custom folders.
-Reports and folder choices stay under %LOCALAPPDATA%\pluginconverter.
-For missing IDs, run Find installed plugins in FL Studio and scan again.
-
-Exact matches keep saved plugin data. Approve filename-only suggestions only
-when you recognize the installation. A replacement FST supplies its own settings.
-To try Saturn 2 CLAP to VST3, answer Y at its separate conversion prompt.
-Exporting a preset alone leaves the project unchanged.
+Answer Y to convert supported Saturn 2 and Pro-Q 4 CLAP presets to VST3.
+For other compatible CLAP and AU presets you can test the installed VST3.
+This runs plugin code. Only approve it for trusted projects and plugins.
+The Windows package includes its runtime. Each installed plugin test uses
+a fresh writable temporary folder. No separate Python installation is needed.
+The converter skips instances when the preset test fails. Experimental
+Auto-Tune Pro AU embedding skips this check. The VST3 may ignore settings
+from a newer version. A manual replacement FST supplies its own settings.
 
 Check routing, automation, missing plugins and playback in FL Studio. The
 preview cannot validate an entire mix. Only open trusted projects and use

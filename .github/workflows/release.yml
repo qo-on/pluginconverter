@@ -65,4 +65,8 @@ jobs:
         run: |
           test "$GITHUB_REF_NAME" = "$(python3 -B -c 'import pluginconverter; print("v" + pluginconverter.VERSION)')"
           (cd dist && sha256sum -c SHA256SUMS.txt)
+          if gh release view "$GITHUB_REF_NAME" --json url; then
+            echo "A release for this tag already exists. Leaving it unchanged."
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --draft --prerelease --title "pluginconverter $GITHUB_REF_NAME" --notes-file RELEASE.md

@@ -1,27 +1,54 @@
 # pluginconverter for FL Studio
 
-**0.2.0 preview** | [Release notes](RELEASE.md) | [Architecture and test results](CONVERSION-ARCHITECTURE.md)
+pluginconverter replaces unsupported CLAP and Audio Unit (AU) plugins in FL Studio `.flp` and `.zip` projects with installed VST3 versions of the same plugins while preserving the preset for supported conversions.
 
-Move FL Studio projects between computers. The converter scans the destination computer, identifies installed effects and instruments, and offers to repair paths in a separate copy. It can also recover VST3 presets and replace a selected instance with settings you saved in FL Studio.
+[Download for Windows x64](https://github.com/qo-on/pluginconverter/releases/download/v0.3.0/pluginconverter-0.3.0-windows-x64.zip) · [All v0.3.0 downloads](https://github.com/qo-on/pluginconverter/releases/tag/v0.3.0) · [Test results](CONVERSION-ARCHITECTURE.md)
+
+The converter creates a new project beside your original. Each instance keeps its own settings. If the installed version is missing, ambiguous or unable to return a compatible preset, automatic conversion leaves the instance in place.
 
 ## Windows quick start
 
-1. Extract the full Windows x64 ZIP. Keep both EXEs beside `_internal`. The programs are unsigned and include Python.
-2. Drop an FLP, FST or zipped FL Studio project onto `pluginconverter.exe`. It scans automatically. If the project uses a custom plugin folder, drop that folder onto `pluginscanner.exe` first.
-3. Review the proposed paths. Enter skips optional actions. Confirm the save prompt to create a copy beside the original. The prompts for experimental Saturn conversion, manual replacements and preset export are separate.
+1. Extract the full Windows x64 ZIP. Keep the `_internal` folder beside the unsigned `pluginconverter.exe`.
+2. Drop an FLP, FST or zipped FL Studio project onto `pluginconverter.exe`. It scans your computer for installed plugins before reviewing each project. No setup or separate scan is needed.
+3. Review each target and answer `Y` to convert compatible presets. Press Enter to skip a prompt. Only approve installed plugin tests for projects and plugins you trust. Confirm the save prompt to write the copy.
 4. Open the new copy in FL Studio and verify playback, automation and routing. Missing plugins still require installation on the destination computer.
 
-## Scan a computer
+## Which presets transfer?
 
-Double-click `pluginscanner.exe` to list plugin identities, missing files and discovery-only entries. The scanner checks FL Studio's Installed database, standard folders, Windows VST registry paths and configured search folders. It reads metadata without loading plugins. If a plugin is missing an ID, use **Options > Manage plugins > Find installed plugins** in FL Studio, then rescan.
+| Source | What happens in the VST3 copy |
+| --- | --- |
+| FabFilter Saturn 2 CLAP | The supported 951-value layout keeps the parameter values and controller data. |
+| FabFilter Pro-Q 4 CLAP | The supported 600-value layout keeps the parameter values, preset name, track label and metadata. |
+| Other compatible CLAP or AU instances on Windows x64 | With your permission, the installed VST3 loads the preset in a separate process. The converter checks that the original processor data comes back unchanged and reads the VST3 parameter IDs. Incompatible instances stay in place. |
+| Auto-Tune Pro AU (AT81) | A separate experimental option embeds the full versioned session in VST3. An older VST3 can ignore newer settings. Verify the controls in FL Studio before using the copy. |
 
-Drop extra folders onto the scanner or enter them at its prompt. Type `reset` to forget them. It saves `plugins.json`, `coverage.json` and custom folder choices under `%LOCALAPPDATA%\pluginconverter`. These reports can contain personal paths. The converter rescans on each run and only reuses the folder choices. It works without an initial scanner run.
+CLAP and AU can store different preset data from VST3. A matching name alone cannot establish compatibility. The Windows test requires FL Studio's Installed database, a unique matching VST3 and compatible state data. AU matching also checks the saved component codes. The scanner and the two built-in FabFilter conversions run without loading plugins. The optional VST3 test executes local plugin code with your account's permissions.
+
+The Windows package includes its own runtime. Each optional preset check uses a fresh writable temporary folder to avoid the TLS and file permission errors observed with Antares plugins. If the converter cannot create the folder, it skips that check and leaves the instance unchanged.
+
+**Check automation and sound in FL Studio.** Parameter IDs can differ between formats. The converter preserves other project events and ZIP assets but cannot verify that automation still controls the intended parameters.
+
+## How the automatic scan works
+
+Each time you open a project, pluginconverter checks FL Studio's Installed database, standard plugin folders and Windows VST registry paths. It reads metadata without opening the plugins or saving a list to disk. If a plugin is missing, add its folder under **Options > Manage plugins** in FL Studio, choose **Find installed plugins**, then drop the project onto the converter again.
 
 Verified identity means the saved FL database preset and the catalog agree and a local binary exists. Discovery alone cannot confirm that a plugin loads. When a single unindexed VST3 or CLAP file has the same filename, the Windows converter may offer a path-only attempt. Confirm only a trusted installation of the same product. It keeps the source ID and state. The program skips ambiguous names and shared shells.
 
 ## Command line
 
 The portable edition uses Python 3.10 or newer and its standard library. Run `python pluginconverter.pyz --help` or use `python3` if needed. In the examples below, replace `python pluginconverter.py` with `python pluginconverter.pyz` for the portable edition or `.\pluginconverter.exe` for the Windows edition.
+
+Preview the matches, then create a copy using the built-in conversions. Use the third command on Windows x64 to also try compatible installed VST3s.
+
+```sh
+python pluginconverter.py plan "My Song.zip" -o plan.json
+python pluginconverter.py convert "My Song.zip" -o "My Song - VST3.zip"
+python pluginconverter.py convert "My Song.flp" --try-installed -o "My Song - checked.flp"
+```
+
+`convert` also repairs matching VST3 and VST2 paths. Read `format_changes` and `skipped` in the JSON result. A path repair alone can create a copy with zero format changes. If nothing qualifies, `copy` is null and the command exits with code 2. Use a ZIP with exactly one FLP.
+
+For an experimental Auto-Tune Pro AU copy, add `--embed-autotune` to `convert`. It bypasses readback for that plugin and marks the result `embedded_only`. The Windows VST3 tested here returned only the version 10 chunk of a session containing both version 10 and 11 settings.
 
 ## Move a project to another computer
 
@@ -48,6 +75,8 @@ Read `status_counts` and then `jobs`. `wrapper.event_index` identifies the saved
 | --- | --- |
 | `relink_available` | A unique identity points to a different local path. Run `relink` for a new copy. |
 | `already_linked` | The class ID and path match. Check that the plugin loads and is activated. |
+| `conversion_available` | Run `convert` to transfer the saved preset. |
+| `state_test_required` | Use `convert --try-installed` with a trusted project and installation on Windows x64. |
 | `preset_export_available` | Export the Saturn 2 preset. If `experimental_saturn_target` is present, you can also try an in-project conversion. |
 | `no_name_match` | Check for the correct installed class, update FL Studio's database, then rebuild the inventory. |
 | `ambiguous_target` | Resolve duplicate class entries before relinking. |
@@ -113,32 +142,16 @@ python pluginconverter.py export-saturn 'My Song.zip' --template "$HOME\Document
 ## Supported formats and platforms
 
 - The Python scanner searches standard Windows, macOS and Linux plugin folders. It reads VST3 bundle classes, Audio Unit component IDs and optional FL Studio metadata. It also discovers CLAP, VST2, AAX and LV2 files or bundles. A DLL or shared object may be a helper module.
-- Path repair covers recognized VST3, VST2 and CLAP effect and instrument wrappers. VST2 also requires a matching product and vendor. CLAP requires a matching CLAP identifier. Native FL plugin names are checked against the local database and their saved events are preserved. AU, AAX and LV2 support is limited to discovery.
-- Only the supported Saturn 2 CLAP layout has an automatic cross-format settings translator. Other replacements require a configured instance. The converter does not install plugins or verify licensing, audio equivalence or host automation.
+- Path repair covers recognized VST3, VST2 and CLAP effect and instrument wrappers. VST2 also requires a matching product and vendor. CLAP requires a matching CLAP identifier. Native FL plugin names are checked against the local database and their saved events are preserved. AAX and LV2 support is limited to discovery.
+- The converter does not install plugins or verify activation. Manual substitutions with `--replace-with` use the replacement's settings. Use `convert` for preset transfer.
 
-## Optional Windows reports
-
-The PowerShell scanner reads FL Studio's existing Installed database and checks file presence. It writes JSON, CSV and Markdown under `inventory/` by default. It also lists files without corresponding database entries. Use `inventory/windows-plugins.json` as `--targets` in place of `local-plugins.json`.
-
-```powershell
-.\scan-plugins.ps1
-.\scan-plugins.ps1 -DatabasePath 'D:\Image-Line\FL Studio\Presets\Plugin database' -OutputDirectory '.\reports'
-```
-
-## Tests and optional audio check
+## Tests
 
 The regular tests use synthetic projects and local temporary files. Run them from the extracted directory.
 
 ```sh
 python -B -S -W error -m unittest discover -s tests
 python -B -S tests/check_release.py pluginconverter.py
-```
-
-Only the optional validator loads native code. Use a trusted installed Saturn 2 VST3 in a separate Python environment with NumPy and Pedalboard. The recorded Windows test used Pedalboard 0.9.26. The script checks class identity and finite output, reports render differences, and exits unsuccessfully if either converted instance fails exact preset readback.
-
-```powershell
-python -m pip install numpy pedalboard==0.9.26
-python validate_saturn.py 'C:\Program Files\Common Files\VST3\FabFilter\FabFilter Saturn 2.vst3' 'Saturn 2.vstpreset'
 ```
 
 See the [architecture and example evidence](CONVERSION-ARCHITECTURE.md) for the observed layouts, verification steps and remaining risks.
@@ -155,7 +168,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -B -S verify_release.py dist
 ```
 
-GitHub Actions runs the synthetic suite on Windows, macOS and Linux. Pushing a version tag matching `pluginconverter.VERSION`, such as `v0.2.0`, prepares a draft prerelease after the tests and packaging checks pass. Review the attached files and release notes before publishing.
+GitHub Actions runs the synthetic suite on Windows, macOS and Linux. Pushing a version tag matching `pluginconverter.VERSION`, such as `v0.3.0`, prepares a draft prerelease after the tests and packaging checks pass. Review the attached files and release notes before publishing.
 
 ## Privacy
 

@@ -148,26 +148,27 @@ class MixedTests(unittest.TestCase):
             port.relink_project(self.source, self.catalog, self.output, templates={5: donor}, template_hashes={5: 'old'})
         self.assertFalse(self.output.exists())
 
-    def test_scanner_custom_folders_are_reused_by_guided_and_automatic_scans(self):
+    def test_project_open_rescans_and_detects_new_installations_without_setup(self):
         custom = self.root / 'Extra plugins'
+        custom.mkdir()
         bundle = custom / 'Echo.vst3' / 'Contents' / 'Resources'
-        bundle.mkdir(parents=True)
-        (bundle / 'moduleinfo.json').write_text(json.dumps({'Classes': [
-            {'Name': 'Echo', 'CID': '00112233445566778899AABBCCDDEEFF'}]}), encoding='utf-8')
         self.source.write_bytes(synthetic_flp(saved(self.fx)))
         profile = self.root / 'profile'
         with (patch.object(port, 'user_data', return_value=profile),
-              patch.object(port, 'standard_plugin_roots', return_value=[]),
+              patch.object(port, 'standard_plugin_roots', side_effect=lambda: [(custom, False)]) as scan,
               patch.object(console, 'default_database', return_value=None),
               patch.object(port, 'default_database', return_value=None),
               patch.object(console.sys, 'stdin', io.StringIO()), redirect_stdout(io.StringIO())):
-            console.scanner([custom])
-            self.assertEqual(port.saved_roots(), [custom])
-            self.assertEqual(port.scan_local()['target_count'], 1)
+            with patch('builtins.input', side_effect=['', 'n']):
+                console.guided(self.source)
+            self.assertFalse((self.root / 'Source - relinked.flp').exists())
+            bundle.mkdir(parents=True)
+            (bundle / 'moduleinfo.json').write_text(json.dumps({'Classes': [
+                {'Name': 'Echo', 'CID': '00112233445566778899AABBCCDDEEFF'}]}), encoding='utf-8')
             with patch('builtins.input', side_effect=['y', 'n']):
                 console.guided(self.source)
+            self.assertEqual(scan.call_count, 2)
             self.assertIn(str(custom / 'Echo.vst3').encode(), (self.root / 'Source - relinked.flp').read_bytes())
             (bundle / 'moduleinfo.json').unlink()
             self.assertIsNone(port.scan_local()['plugins'][0]['plugin_id'])
-            self.assertTrue((profile / 'plugins.json').is_file())
-            self.assertTrue((profile / 'coverage.json').is_file())
+            self.assertFalse(profile.exists())

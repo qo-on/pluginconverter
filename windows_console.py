@@ -1,12 +1,8 @@
 """Interactive Windows entry point. Explicit commands use the regular CLI."""
 
-from collections import Counter
 from hashlib import sha256
-import json
-import os
 from pathlib import Path
 import sys
-import tempfile
 import zipfile
 
 import pluginconverter as port
@@ -27,79 +23,17 @@ def confirm(question):
     return input(question + ' [y/N] ').strip().casefold() in {'y', 'yes'}
 
 
-def save_local(name, data):
-    directory = port.user_data()
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / name
-    stream = tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=directory, delete=False)
-    temporary = Path(stream.name)
-    try:
-        with stream:
-            json.dump(data, stream, ensure_ascii=False, indent=2)
-        os.replace(temporary, target)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return target
-
-
-def scanner(folders=()):
-    roots = port.saved_roots()
-    for folder in folders:
-        if not folder.is_dir() or folder.parent == folder:
-            raise ValueError('Drop a plugin folder, not a file or an entire drive.')
-        if folder not in roots:
-            roots.append(folder)
-    print('Local plugin scan. No plugin code runs. Reports stay on this PC.')
-    while True:
-        catalog = port.inventory_plugins(roots, default_database())
-        report = port.coverage(catalog)
-        formats = Counter(item['format'] for item in catalog['plugins'])
-        for item in report['plugins']:
-            print(f"  {item['format']}   {item['name']}   {item['status'].replace('_', ' ')}")
-        print('\n' + ', '.join(f'{fmt}: {count}' for fmt, count in sorted(formats.items())))
-        print(f"Native FL entries: {report['native_count']}. Verified FL identities: {report['status_counts'].get('verified_identity', 0)}.")
-        if not catalog['fl_database']:
-            print('FL database unavailable. Use Find installed plugins in FL Studio to refresh plugin IDs.')
-        elif any(item['status'] == 'discovery_only' and item['format'] in ('VST3', 'CLAP', 'VST2 or helper DLL')
-                 for item in report['plugins']):
-            print('Some files lack IDs. Run Find installed plugins in FL Studio, then scan again.')
-        if not formats:
-            print('No external plugins found. Add a custom folder below.')
-        if report['warnings']:
-            print(f"Scan warnings: {len(report['warnings'])}. See the saved catalog for details.")
-        print('Private catalog:', save_local('plugins.json', catalog))
-        print('Identity report:', save_local('coverage.json', report))
-        if roots:
-            print('Additional folders:', ', '.join(map(str, roots)))
-        if roots != port.saved_roots():
-            save_local('folders.json', [str(root) for root in roots])
-        if not sys.stdin.isatty():
-            return
-        while True:
-            entry = input('Drop an extra plugin folder to remember and rescan, type reset to clear folders, or Enter to finish. ').strip().strip('"')
-            if not entry:
-                return
-            if entry.casefold() == 'reset':
-                roots = []
-                break
-            folder = Path(entry).expanduser().absolute()
-            if folder.is_dir() and folder.parent != folder and folder not in roots:
-                roots.append(folder)
-                break
-            print('Choose a new existing plugin folder, not a whole drive.')
-
-
 def guided(project):
     if not project.is_file() or project.suffix.lower() not in {'.flp', '.fst', '.zip'}:
         raise ValueError('Choose an existing FLP, FST or ZIP file.')
     database = default_database()
-    print('Reading installed plugin metadata. No plugins will be opened.')
+    print('Scanning this PC for installed plugins...')
     if database:
         print(f'Using {database}')
     else:
         print('FL Studio database unavailable. Some installed plugins may lack class IDs.')
-    catalog = port.inventory_plugins(port.saved_roots(), database=database)
-    print(f"Found {len(catalog['plugins'])} external entries. Use pluginscanner.exe to add custom folders.")
+    catalog = port.scan_local(database=database)
+    print(f"Found {len(catalog['plugins'])} external entries. Checking the project...")
     report = port.report_for(project, catalog=catalog)
     if report['projects_found'] != 1:
         raise ValueError('Choose one FLP, one FST or a ZIP containing exactly one FLP.')
@@ -114,7 +48,7 @@ def guided(project):
     if catalog['warnings']:
         print(f"Skipped or incomplete database records: {len(catalog['warnings'])}")
     presets, recoverable, unresolved = [], {}, {}
-    saturn_count = 0
+    conversions = {}
     for job in plan['jobs']:
         wrapper = job.get('wrapper') or {}
         event = wrapper.get('event_index')
@@ -126,31 +60,46 @@ def guided(project):
                   'no_name_match': 'No installed match', 'ambiguous_target': 'Multiple matches'}.get(status, job['reason'])
         if wrapper.get('preset_export'):
             presets.append(event)
-            if job.get('experimental_saturn_target'):
-                saturn_count += 1
-                action = 'CLAP to VST3 available (experimental)'
+        option = wrapper.get('conversion')
+        if option:
+            conversions[event] = option
+            action = ('Test preset with installed VST3' if option['mode'] == 'installed_vst3'
+                      else 'Can convert to VST3 with saved preset')
+        elif wrapper.get('conversion_skip_reason') and status not in ('relink_available', 'already_linked'):
+            action = wrapper['conversion_skip_reason']
         if wrapper.get('vst3_preset'):
             recoverable[event] = name
-        if wrapper.get('wrapper_version') == 12 and status not in ('relink_available', 'already_linked') and not job.get('experimental_saturn_target'):
+        if wrapper.get('wrapper_version') == 12 and status not in ('relink_available', 'already_linked') and not option:
             unresolved[event] = name
         print(f"  [{event if event is not None else '?'}] {location}   {name} ({job['source_format']})   {action}")
         if status in ('blocked_unverified_identity', 'ambiguous_target'):
             for candidate in job['target_candidates']:
                 print(f"    Check in FL Studio: {candidate['binary_path']}")
         destination = (job['target_candidates'][0]['binary_path'] if status == 'relink_available'
-                       else job.get('experimental_saturn_target'))
+                       else option['binary_path'] if option else None)
         if destination:
             print(f"    {job['source_path']}  ->  {destination}")
-        if status == 'relink_available' and job.get('experimental_saturn_target'):
-            print(f"    Optional VST3 replacement: {job['experimental_saturn_target']}")
     print('\nOnly new copies are written. Check sound and automation in FL Studio.')
     count = plan['status_counts'].get('relink_available', 0)
-    convert = False
-    if saturn_count and saturn_count == len(presets):
-        convert = confirm(f'Experimentally convert {saturn_count} Saturn 2 CLAP instance(s) to VST3?')
-        if convert:
-            count -= sum(job['status'] == 'relink_available' and bool(job.get('experimental_saturn_target'))
-                         for job in plan['jobs'])
+    offline = {i: o for i, o in conversions.items() if o['mode'] != 'installed_vst3'}
+    reviewed = {}
+    if offline and confirm(f'Convert {len(offline)} supported CLAP instance(s) to VST3 with the saved presets?'):
+        reviewed.update(offline)
+    embed = False
+    if any(o.get('can_embed_auto_tune') for o in conversions.values()):
+        print('Experimental Auto-Tune Pro AU transfer keeps the complete session data in the VST3 copy.')
+        print('Older versions may ignore newer settings. This skips the installed plugin readback test.')
+        embed = confirm('Try experimental Auto-Tune Pro embedding?')
+        if embed:
+            reviewed.update((i, o) for i, o in conversions.items() if o.get('can_embed_auto_tune'))
+    probes = {i: o for i, o in conversions.items() if o['mode'] == 'installed_vst3' and i not in reviewed}
+    try_installed = False
+    if probes:
+        print('This runs installed plugins in separate processes. Only proceed with trusted projects and plugins.')
+        print('Presets that fail the readback check stay in their original format.')
+        try_installed = confirm(f'Test {len(probes)} instance(s) and convert matching presets to VST3?')
+        if try_installed:
+            reviewed.update(probes)
     templates = {}
     template_hashes = {}
     confirmed_paths = {}
@@ -194,17 +143,21 @@ def guided(project):
                 templates[index] = donor
                 template_hashes[index] = sha256(replacement.event.payload).hexdigest()
                 del unresolved[index]
-    if count or convert or templates:
-        label = ' - replacements' if templates else ' - Saturn VST3 test' if convert else ' - relinked'
+    if count or reviewed or templates:
+        label = ' - VST3' if reviewed else ' - replacements' if templates else ' - relinked'
         output = available_path(project, label, project.suffix)
-        print(f'Paths to update: {count}. Saturn conversions: {saturn_count if convert else 0}. Substitutions: {len(templates)}.')
-        if presets and not convert and not set(presets).intersection(templates):
-            print('Saturn 2 will remain CLAP in this copy.')
+        print(f'Paths to update: {count}. Conversion requests: {len(reviewed)}. Substitutions: {len(templates)}.')
         if confirm(f'Save a new copy named {output.name}?'):
-            port.relink_project(project, catalog, output, expected_flp=details['flp_sha256'],
-                                convert_saturn=convert, templates=templates, template_hashes=template_hashes,
-                                confirmed_paths=confirmed_paths)
-            print(f'Saved {output}')
+            receipt = port.relink_project(project, catalog, output, expected_flp=details['flp_sha256'],
+                                          convert=bool(reviewed), reviewed=reviewed, try_installed=try_installed,
+                                          embed_auto_tune=embed, templates=templates, template_hashes=template_hashes,
+                                          confirmed_paths=confirmed_paths)
+            for skipped in receipt['skipped']:
+                print(f"  Event {skipped['event_index']} unchanged. {skipped['reason']}")
+            if receipt['copy']:
+                print(f"Saved {output}. Format changes: {receipt['format_changes']}.")
+            else:
+                print('No compatible changes. No copy created.')
     else:
         print('No eligible changes selected. No project copy created.')
     for event in presets:
@@ -231,19 +184,13 @@ def main():
         print((Path(__file__).parent / 'THIRD-PARTY.txt').read_text(encoding='utf-8'))
         return 0
     dropped = len(args) == 1 and Path(args[0]).suffix.lower() in {'.flp', '.fst', '.zip'}
-    scan_mode = (getattr(sys, 'frozen', False) and Path(sys.executable).stem.lower() == 'pluginscanner'
-                 and not (args and args[0].startswith('-')))
-    if args and not dropped and not scan_mode:
+    if args and not dropped:
         return port.main(args)
     print(f'pluginconverter {port.VERSION}   |   FL Studio project check\n')
     result = 0
     try:
-        name = 'scan' if scan_mode else args[0] if dropped else input('Drop an FLP, FST or ZIP here, or type scan to check installed plugins. ').strip().strip('"')
-        if name.casefold() == 'scan':
-            scanner([Path(arg).absolute() for arg in args])
-            if sys.stdin.isatty():
-                return 0
-        elif name:
+        name = args[0] if dropped else input('Drop an FLP, FST or ZIP here and press Enter. ').strip().strip('"')
+        if name:
             guided(Path(name).absolute())
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as error:
         print(f'Could not finish. {error}')

@@ -22,11 +22,12 @@ from uuid import UUID
 import flp_events as flp
 from fl_database import default_database
 import native_fl
+import preset_transfer
 import saturn_preset
 import vst3_preset
 
 
-VERSION = '0.2.0'
+VERSION = '0.3.0'
 EXACT = {'VST3': 'exact_vst3_guid', 'VST2': 'exact_vst2_id', 'CLAP': 'exact_clap_id'}
 PLUGIN_SUFFIXES = ("vst3", "component", "aaxplugin", "clap", "vst", "aax", "lv2", "dll", "so")
 PATH_RE = re.compile(
@@ -364,7 +365,8 @@ def project_report_records(
         products = {}
         for offset, w in records.items():
             product = flp.waves_product(w)
-            name = re.split(r'[/\\]', w.path)[-1].rsplit('.', 1)[0]
+            name = (w.fields[54].decode('utf-8', 'replace') if w.format == 'AU' else
+                    re.split(r'[/\\]', w.path)[-1].rsplit('.', 1)[0])
             if product:
                 products[offset] = product
                 name = product['name']
@@ -394,6 +396,11 @@ def project_report_records(
                 else:
                     record['wrapper']['preset_export'] = info
             record["target_candidates"] = target_candidates(reference, catalog, wrapper, info) if catalog is not None else []
+            if wrapper and wrapper.version == 12 and wrapper.format in ('CLAP', 'AU') and catalog is not None:
+                try:
+                    record['wrapper']['conversion'] = format_option(wrapper, catalog)
+                except (ValueError, OSError) as error:
+                    record['wrapper']['conversion_skip_reason'] = str(error)
             reference_records.append(record)
         projects.append(
             {
@@ -794,10 +801,96 @@ def local_path(candidate):
 
 
 def exact_target(wrapper, catalog):
+    if wrapper.format not in EXACT:
+        return None
     reference = PluginReference('', wrapper.offset, wrapper.path, '', wrapper.format, platform_for_path(wrapper.path))
     choices = [c for c in target_candidates(reference, catalog, wrapper)
                if c['identity_match'] == EXACT[wrapper.format]]
     return local_path(choices[0]) if len(choices) == 1 else None
+
+
+def format_option(wrapper, catalog):
+    """Find one installed destination without loading native code during review."""
+    if wrapper.version != 12 or wrapper.format not in ('CLAP', 'AU'):
+        raise ValueError('Expected a saved CLAP or AU instance')
+    preset_transfer.processor_data(wrapper)
+    expected = None
+    mode = 'installed_vst3'
+    if wrapper.format == 'CLAP' and wrapper.identifier == 'com.FabFilter.preset-discovery.Saturn.2':
+        saturn_preset.vst3_wrapper_fields(wrapper, 'check.vst3')
+        expected = str(UUID(saturn_preset.SATURN_CID.decode())).upper()
+        mode = 'saturn_2'
+    elif wrapper.format == 'CLAP' and wrapper.identifier == 'com.FabFilter.Pro-Q.4':
+        preset_transfer.pro_q_fields(wrapper, 'check.vst3')
+        expected = preset_transfer.PRO_Q_CID
+        mode = 'pro_q_4'
+    candidates = []
+    vendor = wrapper.fields.get(56, b'').decode('utf-8').strip().casefold()
+    name = wrapper.fields[54].decode('utf-8').strip().casefold()
+    for item in catalog['plugins']:
+        if not isinstance(item, dict) or (item.get('role') and item['role'] != wrapper.role):
+            continue
+        guid = catalog_guid(item)
+        if not guid or not local_path(item):
+            continue
+        if expected:
+            if guid != expected:
+                continue
+        else:
+            if (not name or 'shell' in name or not item.get('source_metadata') or item.get('role') != wrapper.role):
+                continue
+            if wrapper.format == 'AU':
+                raw = UUID(guid).bytes
+                manufacturer, subtype = wrapper.fields[52][:4][::-1], wrapper.fields[52][8:12][::-1]
+                if not ((guid.startswith('ABCDEF01-9182-FAEB-') and raw[8:] == manufacturer + subtype)
+                        or (raw[:7] == b'VST' + subtype and manufacturer == b'VST ')):
+                    continue
+            elif not vendor or vendor == 'unknown' or str(item.get('vendor', '')).strip().casefold() != vendor:
+                continue
+            product = str(item.get('plugin_name') or item.get('name', '')).strip().casefold()
+            if not product or (name != product and name != vendor + ' ' + product and product != vendor + ' ' + name):
+                if wrapper.format != 'AU':
+                    continue
+                stub = database_identity(item)
+                if not stub or stub.fields[54].decode('utf-8').strip().casefold() != name:
+                    continue
+        candidates.append(item)
+    if len(candidates) != 1:
+        raise ValueError('Multiple matching VST3 installations' if candidates else 'No matching installed VST3 class')
+    item = candidates[0]
+    if not expected:
+        stub = database_identity(item)
+        if not stub or stub.identifier != catalog_guid(item) or stub.version != 8:
+            raise ValueError('FL Studio database does not confirm the VST3 identity')
+    option = {'mode': mode, 'binary_path': item['binary_path'], 'cid': catalog_guid(item), 'format': 'VST3'}
+    if wrapper.format == 'AU' and option['cid'] == preset_transfer.AUTO_TUNE_CID:
+        preset_transfer.auto_tune_state(wrapper)
+        option['can_embed_auto_tune'] = True
+    return option
+
+
+def convert_instance(wrapper, option, catalog, allow_native, embed_auto_tune):
+    path = option['binary_path']
+    if option['mode'] == 'installed_vst3':
+        embed = embed_auto_tune and option.get('can_embed_auto_tune')
+        if not allow_native and not embed:
+            raise ValueError('Requires permission to test the installed VST3 with --try-installed')
+        item, = [item for item in catalog['plugins'] if isinstance(item, dict)
+                 and catalog_guid(item) == option['cid'] and local_path(item) == path]
+        stub = database_identity(item)
+        if not stub or stub.identifier != option['cid'] or stub.version != 8:
+            raise ValueError('The local VST3 identity changed')
+        if embed:
+            return preset_transfer.embed_auto_tune(wrapper, stub, path)
+        return preset_transfer.transfer(wrapper, stub, path)
+    adapter = saturn_preset.vst3_wrapper_fields if option['mode'] == 'saturn_2' else preset_transfer.pro_q_fields
+    fields = adapter(wrapper, path)
+    comp, cont, count = vst3_preset._sections(fields[53])
+    data = preset_transfer.processor_data(wrapper)
+    if bytes(comp[:-12]) + bytes(cont[:-12]) != data:
+        raise ValueError('Could not reconstruct the source preset from the VST3 state')
+    return fields, {'verification': 'source_state_reconstructed', 'processor_sha256': sha256(data).hexdigest(),
+                    'target_cid': option['cid'], 'parameter_count': count}
 
 
 def filename_candidate(wrapper, catalog):
@@ -886,7 +979,8 @@ def checked_template(path, catalog):
 
 
 def relink_project(source: Path, targets: Path | dict, output: Path, *, expected_flp=None,
-                   convert_saturn=False, templates=None, confirmed_paths=None, template_hashes=None):
+                   convert_saturn=False, templates=None, confirmed_paths=None, template_hashes=None,
+                   convert=False, try_installed=False, reviewed=None, embed_auto_tune=False):
     from package_copy import write_project_copy
 
     templates = templates or {}
@@ -897,6 +991,8 @@ def relink_project(source: Path, targets: Path | dict, output: Path, *, expected
     if isinstance(targets, dict):
         catalog = targets
     else:
+        if try_installed:
+            raise ValueError('Use a fresh local scan for installed VST3 testing. Omit --targets.')
         protected.append(targets)
         catalog = json.loads(targets.read_text(encoding='utf-8-sig'))
     reject_output_aliases(output, protected)
@@ -912,7 +1008,26 @@ def relink_project(source: Path, targets: Path | dict, output: Path, *, expected
     replacements = {}
     saturn_count = 0
     format_changes = 0
+    skipped = []
     for wrapper in flp.wrappers(stream):
+        if (convert and wrapper.version == 12 and wrapper.format in ('CLAP', 'AU')
+                and (reviewed is None or wrapper.event_index in reviewed or wrapper.format == 'AU')
+                and wrapper.event_index not in templates and wrapper.event_index not in confirmed_paths):
+            try:
+                option = format_option(wrapper, catalog)
+                if reviewed is not None and option != reviewed.get(wrapper.event_index):
+                    raise ValueError('Conversion was not selected or the destination changed')
+                fields, proof = convert_instance(wrapper, option, catalog, try_installed, embed_auto_tune)
+            except (ValueError, OSError) as error:
+                skipped.append({'event_index': wrapper.event_index, 'reason': str(error)})
+                continue
+            replacements[wrapper.event_index] = fields
+            format_changes += 1
+            edits.append({'event_index': wrapper.event_index, 'from': wrapper.path, 'to': option['binary_path'],
+                          'operation': wrapper.format.lower() + '_to_vst3',
+                          'original_settings_transferred': proof['verification'] != 'embedded_only',
+                          'automation': 'unchanged, mapping unverified', **proof})
+            continue
         if wrapper.event_index in templates:
             if wrapper.version != 12:
                 raise ValueError('A database stub cannot be used as a project instance')
@@ -970,6 +1085,8 @@ def relink_project(source: Path, targets: Path | dict, output: Path, *, expected
         raise ValueError('Replacement event is not a recognized plugin instance')
     if convert_saturn and not saturn_count:
         raise ValueError('No supported Saturn 2 CLAP instance to convert')
+    if not changes and not replacements and convert:
+        return {'operation': 'convert', 'changes': [], 'skipped': skipped, 'format_changes': 0, 'copy': None}
     if not changes and not replacements:
         raise ValueError('No new paths with unique matching plugin IDs and locally present targets')
     chunk = next(c for c in chunks if c.tag == 'FLdt')
@@ -994,7 +1111,8 @@ def relink_project(source: Path, targets: Path | dict, output: Path, *, expected
     parse_stream(parse_flp_container(result))
     receipt = write_project_copy(source, output, result, expected_source_sha256=sha256(data).hexdigest())
     operation = 'experimental_saturn_conversion' if saturn_count else 'plugin_path_relink'
-    return {'operation': 'template_replacement' if templates else operation,
+    return {'operation': 'convert' if convert else 'template_replacement' if templates else operation,
+            'skipped': skipped,
             'changes': edits, 'host_validation': 'not_run', 'format_changes': format_changes, 'copy': receipt}
 
 
@@ -1168,7 +1286,22 @@ def conversion_plan(report: dict[str, object], target_format: str | None = None)
                 status = "blocked_unverified_identity"
                 reason = 'A structured wrapper and matching plugin ID are required to relink.'
 
-            if len(projects) != 1 and status in {'relink_available', 'preset_export_available'}:
+            option = wrapper.get('conversion') if isinstance(wrapper, dict) else None
+            if option and target_format and target_format.casefold() in ('auto', 'vst3'):
+                if option['mode'] != 'saturn_2' or target_format.casefold() == 'auto':
+                    selected = 'VST3'
+                    requires_test = option['mode'] == 'installed_vst3'
+                    status = 'state_test_required' if requires_test else 'conversion_available'
+                    reason = ('Use convert --try-installed to test the saved preset with this VST3.' if requires_test
+                              else 'Use convert to transfer the source preset to VST3.')
+                    gates['state_translation'] = {'status': status, 'evidence': reason}
+                    gates['project_writer'] = {'status': 'opt_in', 'evidence': reason}
+                    gates['plugin_identity'] = {'status': 'candidate' if requires_test else 'mapped_class',
+                                                'evidence': option['cid']}
+                    gates['requested_format'] = {'status': 'candidate_found', 'evidence': 'Installed VST3 class'}
+                    gates['target_binary'] = {'status': 'present', 'evidence': option['binary_path']}
+                    format_matches = [option]
+            if len(projects) != 1 and status in {'relink_available', 'preset_export_available', 'conversion_available', 'state_test_required'}:
                 status = 'multiple_projects'
                 reason = 'Select one standalone FLP or a ZIP containing exactly one FLP before writing.'
                 gates['project_writer'] = {'status': 'unavailable', 'evidence': reason}
@@ -1187,7 +1320,7 @@ def conversion_plan(report: dict[str, object], target_format: str | None = None)
                     'experimental_saturn_target': experimental_target if len(projects) == 1 else None,
                     "target_candidates": format_matches,
                     "requires_manual_identity_review": bool(name_matches) and gates['plugin_identity']['status']
-                    not in (*EXACT.values(), 'mapped_saturn_2'),
+                    not in (*EXACT.values(), 'mapped_saturn_2', 'mapped_class'),
                     "readiness_gates": gates,
                     "conversion_ready": False,
                 }
@@ -1240,14 +1373,23 @@ def coverage(catalog):
 
 def main(argv: list[str] | None = None) -> int:
     raw_args = list(sys.argv[1:] if argv is None else argv)
+    if raw_args == ['--vst3-worker']:
+        return preset_transfer.worker()
     # Preserve the simple `pluginconverter.py project.flp` form as an alias for inspect.
-    if raw_args and raw_args[0] not in {'inspect', 'inventory', 'scan', 'coverage', 'plan', 'relink', 'export-saturn',
+    if raw_args and raw_args[0] not in {'inspect', 'inventory', 'scan', 'coverage', 'plan', 'relink', 'convert', 'export-saturn',
                                        'export-vst3', '-h', '--help', '--version'}:
         raw_args.insert(0, "inspect")
 
-    parser = argparse.ArgumentParser(description='Inspect FL Studio projects, relink plugins and recover presets.')
+    parser = argparse.ArgumentParser(description='Convert compatible CLAP and AU instances to installed VST3s in FL Studio project copies.')
     parser.add_argument('--version', action='version', version=f'pluginconverter {VERSION}')
     commands = parser.add_subparsers(dest="command", required=True)
+    convert = commands.add_parser('convert', help='Transfer supported CLAP and AU presets to VST3 and repair other plugin paths')
+    convert.add_argument('project', type=Path)
+    selection = convert.add_mutually_exclusive_group()
+    selection.add_argument('--targets', type=Path, help='Use a trusted catalog for offline conversion')
+    selection.add_argument('--try-installed', action='store_true', help='Load trusted local VST3s on Windows x64 to verify state readback. Only use with trusted projects.')
+    convert.add_argument('--embed-autotune', action='store_true', help='Experimentally embed Auto-Tune Pro AU session data without readback. Older VST3 versions may ignore newer settings.')
+    convert.add_argument('--output', '-o', type=Path, required=True, help='New project with the same extension')
     audit = commands.add_parser('coverage', help='Check installed identities against FL Studio database presets')
     audit.add_argument('--fl-database', type=Path)
     audit.add_argument('--root', action='append', type=Path)
@@ -1298,6 +1440,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == 'export-saturn':
             print(json.dumps(export_saturn(args.project, args.template, args.output, args.event_index), indent=2))
             return 0
+        if args.command == 'convert':
+            receipt = relink_project(args.project, args.targets or scan_local(), args.output, convert=True,
+                                     try_installed=args.try_installed, embed_auto_tune=args.embed_autotune)
+            print(json.dumps(receipt, indent=2))
+            return 0 if receipt['copy'] else 2
         if args.command == 'relink':
             templates = {}
             for index, path in args.replace_with or ():

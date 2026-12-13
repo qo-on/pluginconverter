@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 preview
+
+- Combined Windows plugin detection and project conversion into one executable. Every project triggers a fresh local scan.
+- Added `convert` and drag-and-drop conversion for supported CLAP and AU presets with installed VST3 targets.
+- Added Pro-Q 4 CLAP support alongside Saturn 2 and verified reconstruction of each saved state.
+- Added Windows x64 VST3 readback checks, AU component matching and optional Auto-Tune Pro session embedding.
+- Removed the one-off Saturn audio validation script and superseded PowerShell scanner.
+
 ## 0.2.0 preview
 
 - Added a Windows scanner, automatic project scans, remembered custom folders and local coverage reports.

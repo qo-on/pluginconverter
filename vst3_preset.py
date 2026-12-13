@@ -12,6 +12,19 @@ _SECTION = struct.Struct('<IQ')
 _PRESET_HEADER = struct.Struct('<4sI32sQ')
 
 
+def state_bytes(component, controller, parameter_ids):
+    def section(key, data):
+        return _SECTION.pack(key, len(data)) + data
+
+    count = len(parameter_ids)
+    table = struct.pack(f'<{count + 1}I', count, *parameter_ids)
+    state = (_STATE_HEADER + section(3, component) + (section(2, controller) if controller else b'')
+             + section(4, table))
+    if _sections(state) != (component, controller, count):
+        raise ValueError('VST3 state did not round-trip')
+    return state
+
+
 def _sections(state: bytes) -> tuple[memoryview, memoryview, int]:
     if not state.startswith(_STATE_HEADER):
         raise ValueError('Unsupported FL VST3 state header')

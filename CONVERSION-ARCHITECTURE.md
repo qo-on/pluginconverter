@@ -1,8 +1,18 @@
 # pluginconverter conversion architecture
 
-Version 0.2.0 relinks VST3, VST2 and CLAP paths in a copy. The default operation preserves plugin formats and saved states. Standalone preset export leaves the original instance in place. The optional `--convert-saturn` operation translates one CLAP layout. Explicit `--replace-with` substitutions use the replacement's settings and retain the receiving slot's host fields.
+Version 0.3.0 uses `convert` for CLAP and Audio Unit preset transfer to VST3. `relink` repairs same-format paths. Standalone preset export leaves the original instance in place. Explicit `--replace-with` substitutions use the replacement's settings and retain the receiving slot's host fields.
 
 Inspection and planning can cover several FLP files in one ZIP. Relinking and preset export each require exactly one FLP, either standalone or in a ZIP.
+
+## Preset transfer in 0.3.0
+
+The two offline CLAP adapters reconstruct the original saved data from the new VST3 component and controller sections before writing. Both require a matching installed class. FL Studio playback, automation and save/reopen behavior need separate verification.
+
+The [Pro-Q 4 test project](https://github.com/dawhubapp/flpdiff/blob/main/tests/corpus/re_base/fl25/clap_one_proq4.flp) contains 600 `FFBS` values followed by an `FQ4p` version 3 controller. The Windows VST3 returned the component bytes unchanged. Its controller renamed the instance label. The converter keeps the original label and metadata. The tested parameter table has 600 sequential IDs followed by 137 IDs starting at `0x40000000`.
+
+The [FL Studio 25 AU example](https://github.com/DutchPuma/DAWScanner/blob/6371bf3b7490bc7760b86b3e0656b0d7ee197a19/testflp/puma%20-%20ready.flp) contains five Auto-Tune Pro Audio Units with no path or vendor fields. Each field 52 matches the manufacturer, type, subtype and zero padding from the length-prefixed Apple property list in field 53. The reader checks both descriptions and extracts the [JUCE processor state](https://github.com/juce-framework/JUCE/blob/8.0.8/modules/juce_audio_plugin_client/juce_audio_plugin_client_AU_1.mm#L826-L918). In the Windows test, Auto-Tune Pro returned one of two saved version chunks. The exact-state check rejects this conversion. The separate `--embed-autotune` option keeps both chunks in the VST3 copy with the observed 113 IDs. This does not prove that the installed VST3 restores both versions.
+
+With `--try-installed`, a Windows x64 child process opens the locally indexed VST3 class, sets the source state, reads it back and enumerates the controller's parameter IDs. The process has a 20-second timeout. It runs native code with the user's privileges. The converter accepts identical processor bytes, allowing the [JUCE VST3 private trailer](https://github.com/juce-framework/JUCE/blob/8.0.8/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp#L2897-L2983) for the supported unbypassed layouts. Split FabFilter states must reproduce both streams. Failure leaves the instance unchanged. There is no automatic fallback to a default preset.
 
 ## Windows test with path relinking only
 
@@ -27,14 +37,14 @@ The reader recognizes `201, 212, [203], [155, 128, 41], 213`. Tag 201 names Frui
 
 | Wrapper field | Meaning in the supported layouts |
 | --- | --- |
-| 50 | Effect and generator class pairs for VST2 (3/4), VST3 (7/8) and CLAP (11/12) |
+| 50 | Effect and generator class pairs for VST2 (3/4), VST3 (7/8), AU (9/10) and CLAP (11/12) |
 | 51 | VST2 four-byte ID, stored little-endian |
-| 52 | VST3 class ID in little-endian GUID form |
+| 52 | VST3 class ID in little-endian GUID form or AU component description |
 | 53 | Saved plugin state |
 | 54, 55, 56 | Display name, UTF-8 plugin path and vendor |
 | 58 | CLAP identifier |
 
-The parser skips wrappers with missing required fields, duplicate keys, invalid lengths or unsupported layouts. For recognized wrappers, it reads the path only from field 55. It reports mixer locations when the wrapper header agrees with the insert sequence and the following slot event. These hints help locate effects in FL Studio and never determine which records change.
+The parser skips wrappers with missing required fields, duplicate keys, invalid lengths or unsupported layouts. For recognized wrappers, it reads the path only from field 55. A pathless AU uses its component identity for reporting. The parser reports mixer locations when the wrapper header agrees with the insert sequence and the following slot event. These hints help locate effects in FL Studio and never determine which records change.
 
 ## Matching installed plugins
 

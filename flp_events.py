@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from hashlib import sha256
+import plistlib
 import struct
 from uuid import UUID
 from xml.etree import ElementTree
@@ -83,6 +84,8 @@ class Wrapper:
 
     @property
     def role(self):
+        if self.format == 'AU':
+            return 'Generators' if self.identifier.startswith('aumu:') else 'Effects'
         return 'Generators' if self.fields[50][0] in (4, 8, 12) else 'Effects'
 
     @property
@@ -96,15 +99,17 @@ class Wrapper:
             'slot_index': self.slot, 'wrapper_version': self.version, 'role': self.role,
             'has_saved_state': bool(state),
             'name': self.fields[54].decode('utf-8', 'replace'),
-            'vendor': self.fields[56].decode('utf-8', 'replace'),
+            'vendor': self.fields.get(56, b'').decode('utf-8', 'replace'),
             'plugin_id': self.identifier,
             'plugin_id_namespace': {'VST3': 'FL VST3 GUID', 'VST2': 'VST2 unique ID',
-                                    'CLAP': 'FL CLAP field 58'}[self.format],
+                                     'CLAP': 'FL CLAP field 58', 'AU': 'Audio Unit component'}[self.format],
             'state_field_bytes': len(state), 'state_field_sha256': sha256(state).hexdigest(),
             'state_marker': 'FFBS' if state[4:8] == b'FFBS' else None,
         }
 
     def replace_path(self, path: str) -> bytes:
+        if self.format == 'AU':
+            raise ValueError('Audio Units require a preset conversion')
         suffixes = {'VST3': ('.vst3',), 'VST2': ('.vst', '.dll', '.so'), 'CLAP': ('.clap',)}
         if not path.lower().endswith(suffixes[self.format]) or '\x00' in path:
             raise ValueError('A path relink must keep the plugin format')
@@ -112,6 +117,38 @@ class Wrapper:
         data = self.event.payload
         i = self.path_start
         return data[:i-8] + struct.pack('<Q', len(raw)) + raw + data[i+len(self.fields[55]):]
+
+
+def au_state(state):
+    """Read a complete Apple class-info plist, including the AudioComponentDescription."""
+    if len(state) < 12 or struct.unpack_from('<IQ', state) != (0, len(state) - 12):
+        raise ValueError('Invalid FL Audio Unit state length')
+    state = state[12:]
+    if (len(state) > 64 * 1024 * 1024 or not state.startswith((b'bplist00', b'<?xml', b'<plist'))
+            or b'<!ENTITY' in state):
+        raise ValueError('Unsupported Audio Unit state framing')
+    try:
+        info = plistlib.loads(state)
+    except Exception as exc:
+        raise ValueError('Invalid Audio Unit property list') from exc
+    if (not isinstance(info, dict) or info.get('version') not in (0, 1) or 'part' in info
+            or info.get('bypass', False) or info.get('file-references')):
+        raise ValueError('Unsupported Audio Unit class info')
+    codes = []
+    for key in ('type', 'subtype', 'manufacturer'):
+        value = info.get(key)
+        if type(value) is not int or not 0 < value < 2**32:
+            raise ValueError('Missing Audio Unit description')
+        code = value.to_bytes(4, 'big')
+        if any(c < 32 or c > 126 for c in code):
+            raise ValueError('Invalid Audio Unit FourCC')
+        codes.append(code)
+    if codes[0] not in (b'aufx', b'aumf', b'aumu'):
+        raise ValueError('Unsupported Audio Unit role')
+    payload = info.get('jucePluginState', info.get('data'))
+    if not isinstance(payload, bytes) or not payload:
+        raise ValueError('Missing Audio Unit processor state')
+    return b':'.join(codes).decode('ascii'), codes, payload
 
 
 def parse_wrapper(stream: list[Event], index: int) -> Wrapper:
@@ -132,14 +169,16 @@ def parse_wrapper(stream: list[Event], index: int) -> Wrapper:
             path_start = cursor
         fields[key] = data[cursor:cursor+size]
         cursor += size
-    if not {50, 54, 55, 56} <= fields.keys() or len(fields[50]) != 16:
+    if not {50, 54} <= fields.keys() or len(fields[50]) != 16:
         raise ValueError('Incomplete wrapper')
     if data[0] == 12 and 53 not in fields:
         raise ValueError('Missing saved state')
     if data[0] == 8 and set(fields) - {2, 50, 51, 52, 54, 55, 56, 58}:
         raise ValueError('Expected a database identity stub')
-    path = fields[55].decode('utf-8')
+    path = fields.get(55, b'').decode('utf-8')
     kind = int.from_bytes(fields[50][:4], 'little')
+    if kind not in (9, 10) and 56 not in fields:
+        raise ValueError('Missing wrapper vendor')
     keys = fields.keys() & {51, 52, 58}
     if kind in (7, 8) and path.lower().endswith('.vst3') and keys == {52}:
         fmt = 'VST3'
@@ -154,6 +193,17 @@ def parse_wrapper(stream: list[Event], index: int) -> Wrapper:
     elif kind in (11, 12) and path.lower().endswith('.clap') and keys == {58}:
         fmt = 'CLAP'
         identity = fields[58].decode('utf-8')
+    elif (data[0] == 12 and kind in (9, 10) and (not path or path.lower().endswith('.component')) and 58 not in fields
+          and fields.get(51, bytes(4)) == bytes(4) and 57 not in fields):
+        identity, codes, _ = au_state(fields[53])
+        triple = fields.get(52, b'')
+        expected = codes[2][::-1] + codes[0][::-1] + codes[1][::-1] + bytes(4)
+        if triple != expected or (kind == 10) != (codes[0] == b'aumu'):
+            raise ValueError('Audio Unit identity disagrees with the saved preset')
+        fmt = 'AU'
+        if not path:
+            path_start = 4
+            path = 'AU:' + identity
     else:
         raise ValueError('Unrecognized wrapper format or identity')
     if not identity or '\0' in path or '\0' in identity:
