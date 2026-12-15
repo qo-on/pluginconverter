@@ -331,6 +331,79 @@ class PluginConverterTests(unittest.TestCase):
         self.assertEqual(job["target_format_requested"], "VST3")
         self.assertEqual(job["status"], "blocked_unknown_state")
 
+    def test_waves_installation_lists_shell_and_products(self):
+        shell = "C:/VST3/WaveShell1-VST3 17.9_x64.vst3"
+        catalog = {"plugins": [
+            {"format": "VST3", "name": "Waves Tune Real-Time Stereo", "binary_path": shell},
+            {"format": "VST3", "name": "C4 Mono", "binary_path": shell},
+            {"format": "VST3", "name": "Other", "binary_path": "C:/VST3/Other.vst3"},
+        ]}
+
+        info = converter.waves_installation(catalog)
+
+        self.assertEqual(info["shell"], "WaveShell1-VST3 17.9_x64.vst3")
+        self.assertEqual(info["products"], ["C4 Mono", "Waves Tune Real-Time Stereo"])
+        self.assertIsNone(converter.waves_installation(
+            {"plugins": [{"format": "VST3", "name": "Other", "binary_path": "C:/Other.vst3"}]}))
+        self.assertIsNone(converter.waves_installation(None))
+
+    def test_uninstalled_waves_product_reason_names_the_installed_shell(self):
+        report = {
+            "projects": [{
+                "entry": "demo.flp",
+                "references": [{
+                    "offset": 1,
+                    "path": "/Library/Audio/Plug-Ins/VST3/WaveShell1-VST3 17.1.vst3",
+                    "plugin_name": "AudioTrack",
+                    "format": "VST3",
+                    "wrapper": {"event_index": 9, "role": "Effects"},
+                    "target_candidates": [],
+                    "waves_shell": {
+                        "shell": "WaveShell1-VST3 17.9_x64.vst3",
+                        "products": ["Waves Tune Real-Time Stereo", "C4 Mono"],
+                    },
+                }],
+            }]
+        }
+
+        job = converter.conversion_plan(report, "auto")["jobs"][0]
+
+        self.assertEqual(job["status"], "no_name_match")
+        self.assertIn("WaveShell1-VST3 17.9_x64.vst3", job["reason"])
+        self.assertIn("Waves Tune Real-Time, C4", job["reason"])
+        self.assertIn("AudioTrack", job["reason"])
+        self.assertIn("Waves Central", job["reason"])
+
+    def test_waves_relink_reason_mentions_the_installed_shell_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "WaveShell1-VST3 17.9_x64.vst3"
+            binary.touch()
+            report = {
+                "projects": [{
+                    "entry": "demo.flp",
+                    "references": [{
+                        "offset": 1,
+                        "path": "/Library/Audio/Plug-Ins/VST3/WaveShell1-VST3 17.1.vst3",
+                        "plugin_name": "Waves Tune Real-Time",
+                        "format": "VST3",
+                        "wrapper": {"event_index": 9, "role": "Effects"},
+                        "target_candidates": [{
+                            "format": "VST3", "format_change": False, "binary_exists": True,
+                            "identity_match": "exact_vst3_guid",
+                            "binary_path": str(binary),
+                            "plugin_id": "{5653544C-564C-5377-6176-65732074756E}",
+                        }],
+                        "waves_shell": {"shell": binary.name, "products": []},
+                    }],
+                }]
+            }
+
+            job = converter.conversion_plan(report, "auto")["jobs"][0]
+
+        self.assertEqual(job["status"], "relink_available")
+        self.assertIn("WaveShell1-VST3 17.9_x64.vst3", job["reason"])
+        self.assertIn("17.1", job["reason"])
+
     def test_cli_refuses_to_overwrite_project_or_target_catalog(self):
         with tempfile.TemporaryDirectory() as directory:
             project_path = Path(directory) / "project.flp"

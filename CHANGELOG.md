@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1 preview
+
+- Waves version differences are now explained. Instances are matched by VST3 class ID, which Waves keeps stable across WaveShell versions, so installed products relink even when the project saved an older shell. When a Waves product is not in the installed WaveShell, the report names the installed shell and the products it contains, so it is clear whether the plugin is missing or merely unlicensed.
+- The moduleinfo, database and class-ID matching rules are unchanged.
+
 ## 0.5.0 preview
 
 - Conversion is now documented and described as universal: every CLAP or AU instance uses the same verified generic transfer, with no allow-list of plugin brands. The Saturn 2 and Pro-Q 4 adapters are optional shortcuts, not the limit of support. Documentation no longer implies otherwise.

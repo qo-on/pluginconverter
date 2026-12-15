@@ -1,4 +1,4 @@
-pluginconverter 0.5.0 preview for Windows x64
+pluginconverter 0.5.1 preview for Windows x64
 
 Extract the full ZIP. Keep _internal beside pluginconverter.exe.
 
@@ -60,6 +60,12 @@ identity in FL Studio's Installed database, plus one local VST3 candidate.
 The VST3 must return compatible processor state. A matching name alone is
 insufficient. No list of supported plugin brands exists; any plugin whose
 installed VST3 passes this check can be converted.
+
+Waves projects often save an older WaveShell than the installed one, such
+as WaveShell1-VST3 17.1 in the project and WaveShell1-VST3 17.9 on the PC.
+The class ID is stable across these versions, so every installed Waves
+product is relinked to your WaveShell. A Waves product that is not in your
+WaveShell stays unchanged, and the window says which products are installed.
 
 The CLI convert command remains available. For options, open PowerShell
 here and run .\pluginconverter.exe --help.

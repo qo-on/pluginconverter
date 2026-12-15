@@ -4,7 +4,7 @@
 
 pluginconverter converts CLAP and Audio Unit (AU) plugin instances in FL Studio projects to their installed VST3 versions. It works for any plugin, not a fixed list: it matches each instance to the locally installed VST3 and verifies that the VST3 returns the saved settings. It preserves the project and each preset in a new copy.
 
-[Download for Windows x64](https://github.com/qo-on/pluginconverter/releases/download/v0.5.0/pluginconverter-0.5.0-windows-x64.zip) · [Latest release](https://github.com/qo-on/pluginconverter/releases/latest)
+[Download for Windows x64](https://github.com/qo-on/pluginconverter/releases/download/v0.5.1/pluginconverter-0.5.1-windows-x64.zip) · [Latest release](https://github.com/qo-on/pluginconverter/releases/latest)
 
 ## Windows quick start
 
@@ -39,6 +39,8 @@ Conversion is universal. There is no allow-list of plugin brands: any CLAP or AU
 The generic path identifies a VST3 from `moduleinfo.json` metadata or a matching class identity in FL Studio's `Installed` plugin database. The binary must exist locally, the identity and role must agree, and there must be one unambiguous candidate. A similar display name alone is not sufficient. If the installed VST3 cannot be identified or does not reproduce the saved settings, that instance stays unchanged rather than being corrupted. Format-specific state and plugin versions can still differ, and automation mappings and playback in FL Studio should be checked manually.
 
 The Saturn 2 and Pro-Q 4 adapters are conveniences for two plugins we test exhaustively; they are not the limit of support. Everything else uses the same universal transfer.
+
+Waves needs no special handling either. A project may save an older WaveShell path than the one installed, for example `WaveShell1-VST3 17.1.vst3` saved and `WaveShell1-VST3 17.9_x64.vst3` installed. Waves keeps the VST3 class ID stable across these versions, so every installed Waves product in the project is relinked to your WaveShell automatically. A product missing from your WaveShell stays unchanged, and the report names the installed WaveShell and the products it contains.
 
 ## Command line
 

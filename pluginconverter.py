@@ -27,7 +27,7 @@ import saturn_preset
 import vst3_preset
 
 
-VERSION = '0.5.0'
+VERSION = '0.5.1'
 EXACT = {'VST3': 'exact_vst3_guid', 'VST2': 'exact_vst2_id', 'CLAP': 'exact_clap_id'}
 PLUGIN_SUFFIXES = ("vst3", "component", "aaxplugin", "clap", "vst", "aax", "lv2", "dll", "so")
 PATH_RE = re.compile(
@@ -338,6 +338,7 @@ def project_report_records(
     payloads: Iterable[tuple[str, bytes]], catalog: dict[str, object] | None
 ) -> list[dict[str, object]]:
     projects = []
+    waves = waves_installation(catalog) if catalog is not None else None
     for entry_name, payload in payloads:
         chunks = parse_flp_container(payload)
         native = []
@@ -378,6 +379,8 @@ def project_report_records(
             record = asdict(reference)
             wrapper = records.get(reference.offset)
             record['wrapper'] = wrapper.metadata() if wrapper else None
+            if waves and 'waveshell' in reference.path.casefold():
+                record['waves_shell'] = waves
             if wrapper and wrapper.event_index in hints:
                 record['wrapper']['mixer_hint'] = hints[wrapper.event_index]
             if reference.offset in products:
@@ -660,6 +663,27 @@ def saved_roots():
 def scan_local(extra_roots=None, database=None):
     folders = list(dict.fromkeys([*saved_roots(), *(extra_roots or [])]))
     return inventory_plugins(folders, database or default_database())
+
+
+def waves_installation(catalog):
+    """Return the installed WaveShell and its products, or None."""
+    if not isinstance(catalog, dict):
+        return None
+    shell = None
+    products = {}
+    for target in catalog.get("plugins", []) or []:
+        if not isinstance(target, dict) or str(target.get("format", "")).casefold() != 'vst3':
+            continue
+        path = str(target.get("binary_path") or "")
+        if 'waveshell' not in path.casefold():
+            continue
+        shell = shell or os.path.basename(path)
+        name = str(target.get("name") or "").strip()
+        if name:
+            products.setdefault(normalized_name(name), name)
+    if not shell:
+        return None
+    return {"shell": shell, "products": sorted(products.values(), key=str.casefold)}
 
 
 def database_identity(plugin):
@@ -1294,6 +1318,25 @@ def relink_project(source: Path, targets: Path | dict, output: Path, *, expected
             'changes': edits, 'host_validation': 'not_run', 'format_changes': format_changes, 'copy': receipt}
 
 
+def _waves_missing_reason(reference: dict) -> str | None:
+    info = reference.get('waves_shell')
+    if not isinstance(info, dict) or not info.get('shell'):
+        return None
+    name = str(reference.get('plugin_name') or 'This Waves product')
+    products = []
+    seen = set()
+    for product in info.get('products') or []:
+        base = re.sub(r'\s+(?:Mono|Stereo)$', '', str(product)).strip()
+        if base and base.casefold() not in seen:
+            seen.add(base.casefold())
+            products.append(base)
+    listing = ', '.join(products)
+    if listing:
+        return (f"{info['shell']} is installed and lists {listing}. "
+                f"{name} is not among them; install or license it in Waves Central.")
+    return f"{info['shell']} is installed but does not list {name}."
+
+
 def plan_readiness_gates(
     name_matches: list[dict[str, object]],
     format_matches: list[dict[str, object]],
@@ -1421,6 +1464,9 @@ def conversion_plan(report: dict[str, object], target_format: str | None = None)
             if not name_matches:
                 status = "no_name_match"
                 reason = "No matching class ID or product-name candidate was found."
+                waves_reason = _waves_missing_reason(reference)
+                if waves_reason:
+                    reason = waves_reason
             elif target_format is None:
                 status = "target_format_not_selected"
                 reason = "Name candidates exist, but no destination format was requested."
@@ -1448,6 +1494,11 @@ def conversion_plan(report: dict[str, object], target_format: str | None = None)
                 else:
                     status = 'relink_available'
                     reason = 'The plugin ID matches and the local path differs. Host validation is pending.'
+                    waves = reference.get('waves_shell')
+                    saved_shell = re.split(r'[/\\]', str(reference.get('path') or ''))[-1]
+                    if isinstance(waves, dict) and waves.get('shell') and saved_shell != waves['shell']:
+                        reason = (f"The class ID matches {waves['shell']}, not the saved {saved_shell}. "
+                                  'Only the WaveShell path changes. Host validation is pending.')
             elif (preset and selected.casefold() == 'vst3'
                   and catalog_guid(format_matches[0]) == str(UUID(preset['vst3_cid'])).upper()):
                 status = 'preset_export_available'
