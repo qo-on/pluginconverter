@@ -303,6 +303,34 @@ class PluginConverterTests(unittest.TestCase):
         self.assertEqual(report["archive"]["flp_member_count"], 0)
         self.assertEqual(report["archive"]["non_flp_member_count"], 1)
 
+    def test_auto_plan_offers_vst3_for_clap_and_audio_units(self):
+        report = {
+            "projects": [
+                {
+                    "entry": "demo.flp",
+                    "references": [
+                        {
+                            "offset": 1,
+                            "path": "/Library/Audio/Plug-Ins/CLAP/Echo.clap",
+                            "plugin_name": "Echo",
+                            "format": "CLAP",
+                            "wrapper": {"event_index": 5},
+                            "target_candidates": [
+                                {"format": "VST3", "format_change": True, "binary_exists": True,
+                                 "binary_path": "C:/Plugins/Echo.vst3",
+                                 "identity_match": "product display-name match"},
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+
+        job = converter.conversion_plan(report, "auto")["jobs"][0]
+
+        self.assertEqual(job["target_format_requested"], "VST3")
+        self.assertEqual(job["status"], "blocked_unknown_state")
+
     def test_cli_refuses_to_overwrite_project_or_target_catalog(self):
         with tempfile.TemporaryDirectory() as directory:
             project_path = Path(directory) / "project.flp"

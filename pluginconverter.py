@@ -27,7 +27,7 @@ import saturn_preset
 import vst3_preset
 
 
-VERSION = '0.4.0'
+VERSION = '0.5.0'
 EXACT = {'VST3': 'exact_vst3_guid', 'VST2': 'exact_vst2_id', 'CLAP': 'exact_clap_id'}
 PLUGIN_SUFFIXES = ("vst3", "component", "aaxplugin", "clap", "vst", "aax", "lv2", "dll", "so")
 PATH_RE = re.compile(
@@ -409,6 +409,9 @@ def project_report_records(
                 "flp_sha256": sha256(payload).hexdigest(),
                 "event_stream": framing,
                 'native_plugins': native,
+                'native_check': ('checked against the supplied native plugin list'
+                                 if (catalog or {}).get('native_plugins') is not None
+                                 else 'not checked; no native plugin list was supplied'),
                 "chunks": [{"tag": chunk.tag, "payload_bytes": len(chunk.payload)} for chunk in chunks],
                 "plugin_reference_count": len(references),
                 "plugin_path_summary": summarize_path_references(references),
@@ -1150,7 +1153,7 @@ def checked_template(path, catalog):
 def relink_project(source: Path, targets: Path | dict, output: Path, *, expected_flp=None,
                    convert_saturn=False, templates=None, confirmed_paths=None, template_hashes=None,
                    convert=False, try_installed=False, reviewed=None, embed_auto_tune=False,
-                   repair_paths=True):
+                   repair_paths=True, repair_only_with_conversion=False, relink_events=None):
     from package_copy import write_project_copy
 
     templates = templates or {}
@@ -1181,7 +1184,7 @@ def relink_project(source: Path, targets: Path | dict, output: Path, *, expected
     skipped = []
     for wrapper in flp.wrappers(stream):
         if (convert and wrapper.version == 12 and wrapper.format in ('CLAP', 'AU')
-                and (reviewed is None or wrapper.event_index in reviewed or wrapper.format == 'AU')
+                and (reviewed is None or wrapper.event_index in reviewed)
                 and wrapper.event_index not in templates and wrapper.event_index not in confirmed_paths):
             try:
                 option = format_option(wrapper, catalog)
@@ -1239,6 +1242,8 @@ def relink_project(source: Path, targets: Path | dict, output: Path, *, expected
             continue
         if not repair_paths:
             continue
+        if relink_events is not None and wrapper.event_index not in relink_events:
+            continue
         if wrapper.event_index in confirmed_paths:
             destination = filename_candidate(wrapper, catalog)
             if not destination or destination != confirmed_paths[wrapper.event_index]:
@@ -1258,7 +1263,7 @@ def relink_project(source: Path, targets: Path | dict, output: Path, *, expected
         raise ValueError('Replacement event is not a recognized plugin instance')
     if convert_saturn and not saturn_count:
         raise ValueError('No supported Saturn 2 CLAP instance to convert')
-    if not changes and not replacements and convert:
+    if not replacements and convert and (not changes or repair_only_with_conversion):
         return {'operation': 'convert', 'changes': [], 'skipped': skipped, 'format_changes': 0, 'copy': None}
     if not changes and not replacements:
         raise ValueError('No new paths with unique matching plugin IDs and locally present targets')
@@ -1392,13 +1397,22 @@ def conversion_plan(report: dict[str, object], target_format: str | None = None)
                 candidates = []
             name_matches = [candidate for candidate in candidates if isinstance(candidate, dict)]
             selected = target_format
-            if target_format and target_format.casefold() == 'auto':
-                selected = reference.get('format') or 'VST3'
             format_matches = [
                 candidate
                 for candidate in name_matches
                 if selected is None or str(candidate.get("format", "")).casefold() == selected.casefold()
             ]
+            if target_format and target_format.casefold() == 'auto':
+                # Keep a verified same-format installation when one exists; otherwise
+                # CLAP and Audio Unit instances can move only to VST3.
+                source_format = str(reference.get('format') or 'VST3')
+                selected = source_format
+                format_matches = [candidate for candidate in name_matches
+                                  if str(candidate.get('format', '')).casefold() == source_format.casefold()]
+                if not format_matches and source_format.casefold() in ('clap', 'au'):
+                    selected = 'VST3'
+                    format_matches = [candidate for candidate in name_matches
+                                      if str(candidate.get('format', '')).casefold() == 'vst3']
 
             gates = plan_readiness_gates(name_matches, format_matches, selected)
             exact = gates['plugin_identity']['status'] in EXACT.values()
@@ -1542,7 +1556,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description='Convert compatible CLAP and AU instances to installed VST3s in FL Studio project copies.')
     parser.add_argument('--version', action='version', version=f'pluginconverter {VERSION}')
     commands = parser.add_subparsers(dest="command", required=True)
-    convert = commands.add_parser('convert', help='Transfer supported CLAP and AU presets to VST3 and repair other plugin paths')
+    convert = commands.add_parser('convert', help='Transfer CLAP and AU presets to VST3 and repair other plugin paths')
     convert.add_argument('project', type=Path)
     selection = convert.add_mutually_exclusive_group()
     selection.add_argument('--targets', type=Path, help='Use a trusted catalog for offline conversion')

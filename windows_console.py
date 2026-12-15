@@ -33,14 +33,19 @@ def check_project(project):
 
 
 def convert_project(project):
+    project = project.expanduser()
     check_project(project)
     print(f'{project.name}  |  Scanning this PC for installed plugins...', flush=True)
     catalog = port.scan_local()
     output = available_path(project, ' - VST3', project.suffix)
     result = port.relink_project(project, catalog, output, convert=True, try_installed=True,
-                                 repair_paths=False)
+                                 repair_paths=True, repair_only_with_conversion=True)
     if result['copy']:
-        print(f"Converted {result['format_changes']} to VST3. Saved {output}")
+        repaired = len(result['changes']) - result['format_changes']
+        summary = f"Converted {result['format_changes']} to VST3"
+        if repaired > 0:
+            summary += f" and repaired {repaired} plugin path(s)"
+        print(f"{summary}. Saved {output}")
     else:
         print('No compatible format changes. No copy created.')
     for skip in result['skipped']:
@@ -213,18 +218,38 @@ def export_presets(project):
 
 
 def repair_project(project):
+    project = project.expanduser()
     check_project(project)
     print('Scanning this PC for installed plugins...', flush=True)
+    catalog = port.scan_local()
+    report = port.report_for(project, catalog=catalog)
+    if report['projects_found'] != 1:
+        raise ValueError('Choose one FLP, one FST or a ZIP containing exactly one FLP.')
+    plan = port.conversion_plan(report, 'auto')
+    available = plan['status_counts'].get('relink_available', 0)
+    if not available:
+        print('No exact plugin path changes found. No copy created.')
+        return
     output = available_path(project, ' - relinked', project.suffix)
-    receipt = port.relink_project(project, port.scan_local(), output)
+    receipt = port.relink_project(project, catalog, output)
     print(f"Repaired {len(receipt['changes'])} paths. Saved {output}")
+
+
+def launch_gui(project=None):
+    """Open the desktop window, or return None when Tk is unavailable."""
+    try:
+        import gui
+    except ImportError:
+        return None
+    return gui.run(project)
 
 
 def menu():
     print(f'pluginconverter {port.VERSION}  |  FL Studio projects')
     print('Drop trusted projects on the EXE to convert them directly.')
+    last = None
     while True:
-        print('\n  1  Convert CLAP and AU to VST3')
+        print('\n  1  Convert CLAP and AU, and repair exact plugin paths')
         print('  2  Review plugin matches without saving')
         print('  3  Repair paths without changing formats')
         print('  4  Export saved VST3 presets')
@@ -238,11 +263,22 @@ def menu():
             continue
         if choice == '1':
             print('Conversion can run installed VST3 plugins. Use trusted projects and plugins only.')
-        name = input('Drop or paste an FLP, FST or ZIP path. Enter goes back. ').strip().strip('"')
-        if not name or name == '\x1b':
+        prompt = ('Drop or paste an FLP, FST or ZIP path. Enter reuses '
+                  f'{last.name}, or type a new path. ' if last
+                  else 'Drop or paste an FLP, FST or ZIP path. Enter goes back. ')
+        name = input(prompt).strip().strip('"')
+        if name == '\x1b':
             continue
+        if not name:
+            if last is None:
+                continue
+            project = last
+            print(f'Using {project}')
+        else:
+            project = Path(name).expanduser().absolute()
+            if project.is_file():
+                last = project
         try:
-            project = Path(name).absolute()
             if choice == '1':
                 convert_project(project)
             elif choice == '2':
@@ -265,15 +301,31 @@ def main():
     if args == ['--licenses'] and getattr(sys, 'frozen', False):
         print((Path(__file__).parent / 'THIRD-PARTY.txt').read_text(encoding='utf-8'))
         return 0
+    if args[:1] == ['--menu']:
+        try:
+            return menu()
+        except EOFError:
+            return 0
+        except KeyboardInterrupt:
+            print('\nCancelled.')
+            return 1
+    if args[:1] == ['--gui']:
+        project = Path(args[1]).expanduser().absolute() if len(args) > 1 else None
+        result = launch_gui(project)
+        if result is None:
+            print('The desktop interface is unavailable. Use --menu instead.', file=sys.stderr)
+            return 2
+        return result
     if args and Path(args[0]).suffix.lower() not in PROJECT_TYPES:
         return port.main(args)
     try:
         if not args:
-            return menu()
+            result = launch_gui()
+            return menu() if result is None else result
         result = 0
         for name in args:
             try:
-                convert_project(Path(name).absolute())
+                convert_project(Path(name).expanduser().absolute())
             except PROJECT_ERRORS as error:
                 print(f'{Path(name).name} could not be converted. {error}', file=sys.stderr)
                 result = 2

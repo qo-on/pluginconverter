@@ -104,7 +104,9 @@ class GuidedTests(unittest.TestCase):
         self.assertEqual([console.port.vst3_preset._sections(w.fields[53])[0] for w in (one, two)],
                          [b'first', b'second'])
         self.assertEqual(skipped.fields, rejected)
-        self.assertEqual(other.fields, existing)
+        self.assertEqual({k: v for k, v in other.fields.items() if k != 55},
+                         {k: v for k, v in existing.items() if k != 55})
+        self.assertEqual(other.fields[55], str(self.binary).encode())
         self.assertEqual(previous.read_bytes(), b'previous')
         self.assertEqual(source.read_bytes(), original)
         with zipfile.ZipFile(dest) as archive:
@@ -164,18 +166,18 @@ class GuidedTests(unittest.TestCase):
             self.assertEqual(records(src.with_name(src.stem + ' - VST3' + src.suffix))[0].format, 'VST3')
 
     def test_double_click_no_action_until_chosen_and_cancel(self):
-        status, text, errors, scans = self.launch(answers=['bad', '1', '', '0'])
+        status, text, errors, scans = self.launch('--menu', answers=['bad', '1', '', '0'])
         self.assertEqual((status, errors, scans), (0, '', 0))
         self.assertIn('Choose a number', text)
         self.assertNotIn('Saturn', text)
-        self.assertEqual(self.launch(answers=[EOFError()])[0], 0)
-        self.assertEqual(self.launch(answers=[KeyboardInterrupt()])[0], 1)
+        self.assertEqual(self.launch('--menu', answers=[EOFError()])[0], 0)
+        self.assertEqual(self.launch('--menu', answers=[KeyboardInterrupt()])[0], 1)
 
     def test_double_click_convert_and_manual_choices(self):
         self.install()
         self.project.write_bytes(synthetic_flp(saved(clean(CLAP) | {53: bytes(4) + b'echo'})))
         with patch.object(console.port.preset_transfer, 'readback', return_value=(b'echo', b'', [7])) as worker:
-            status, text, errors, scans = self.launch(answers=['5', str(self.project), 'n', '1', f'"{self.project}"', '0'])
+            status, text, errors, scans = self.launch('--menu', answers=['5', str(self.project), 'n', '1', f'"{self.project}"', '0'])
         self.assertEqual((status, errors, scans, worker.call_count), (0, '', 2, 1))
         self.assertIn('No eligible changes selected', text)
         self.assertIn('Converted 1', text)
@@ -184,7 +186,7 @@ class GuidedTests(unittest.TestCase):
         self.project.write_bytes(synthetic_flp(saved(clean(VST3) | {53: STATE})))
         name = str(self.project)
         with patch.object(console, 'default_database', return_value=None), patch.object(console.port.preset_transfer, 'readback') as worker:
-            status, text, errors, scans = self.launch(answers=['2', 'missing.flp', '2', name, '3', name, '4', name, '0'])
+            status, text, errors, scans = self.launch('--menu', answers=['2', 'missing.flp', '2', name, '3', name, '4', name, '0'])
         self.assertEqual((status, errors, scans), (0, '', 2))
         worker.assert_not_called()
         self.assertIn('Could not finish', text)

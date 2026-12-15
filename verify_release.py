@@ -67,7 +67,7 @@ def verify(folder):
                 raise ValueError('Dropping projects must scan each one without prompting')
             log.seek(0)
             log.truncate()
-            subprocess.run([program], cwd=root, stdin=answers, stdout=log, check=True, timeout=30)
+            subprocess.run([program, '--menu'], cwd=root, stdin=answers, stdout=log, check=True, timeout=30)
             log.seek(0)
             text = log.read()
             if (b'Choose an action' not in text or b'Convert CLAP and AU' not in text

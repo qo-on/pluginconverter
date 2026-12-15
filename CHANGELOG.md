@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 preview
+
+- Conversion is now documented and described as universal: every CLAP or AU instance uses the same verified generic transfer, with no allow-list of plugin brands. The Saturn 2 and Pro-Q 4 adapters are optional shortcuts, not the limit of support. Documentation no longer implies otherwise.
+- Double-clicking the Windows EXE now opens a desktop window with a checkmark per plugin instance. Tick conversions and path repairs, review source and destination paths, and save one new copy. The text menu remains available with `--menu`.
+- Drag-and-drop conversion now also repairs exact matching VST3 and VST2 paths in the same new copy, but still creates no copy when nothing can be converted.
+- `plan --to-format auto` now offers VST3 when a CLAP or AU instance has no same-format installed target, instead of reporting the source format as the requested destination.
+- Path repair reports "no exact plugin path changes" instead of treating a nothing-to-do project as a failure.
+- The text menu remembers the previous project for quick repeat runs and expands `~` in pasted paths.
+
 ## 0.4.0 preview
 
 - Dropping one or more trusted projects on the Windows EXE scans each project and converts compatible CLAP and AU instances to VST3 without prompts. Only format changes create a copy. Other paths and presets stay untouched.

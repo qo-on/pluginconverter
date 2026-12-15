@@ -1,24 +1,53 @@
-pluginconverter 0.4.0 preview for Windows x64
+pluginconverter 0.5.0 preview for Windows x64
 
 Extract the full ZIP. Keep _internal beside pluginconverter.exe.
 
-Drop one or more .flp, .fst or .zip files onto the EXE. It handles each
+DROP one or more .flp, .fst or .zip files onto the EXE. It handles each
 file separately and scans a fresh local plugin catalog for each one. It
-converts supported CLAP and AU instances without converter prompts and
-saves a new copy marked " - VST3" beside each source. Originals stay unchanged.
-If nothing can be converted, no output file is created.
+converts CLAP and AU instances, repairs verified plugin paths in the
+same new copy, and saves the result marked " - VST3" beside each source.
+Conversion is universal: any plugin is handled the same way, with no
+allow-list of brands. Originals stay unchanged. If nothing can be
+converted, no output file is created.
 
-Direct drag-and-drop changes plugin formats only. It does not repair
-unrelated paths, export presets or fall back to an unverified filename.
-Missing, ambiguous, unverified or incompatible instances stay unchanged.
+DOUBLE-CLICK pluginconverter.exe to open the desktop window. It lists
+every plugin instance with a checkmark:
 
-Generic preset transfers run the matching installed VST3 to verify its
-processor-state readback. This executes plugin code. Only use projects and
-plugin installations you trust.
+  [x] Convert to VST3          FabFilter Saturn 2   Insert 1, slot 7
+  [x] Repair path              Auto-Key             Insert 0, slot 1
+  [ ] Already linked           Auto-Tune Pro        Insert 3, slot 1
+  [ ] No installed match       Waves Tune Real-Time Insert 1, slot 1
 
-Double-click pluginconverter.exe to open the numbered menu:
+Tick the changes you want and press "Convert and save copy". Click a
+checkmark or select a row and press Space to toggle it. Check all and
+Check none are next to the list. The lower panel shows the full source
+and destination paths for the selected row.
 
-  1  Convert supported CLAP and AU instances to VST3
+The window never modifies the original project. The copy is written
+beside it, with a numbered name if a copy already exists. A project is
+only saved when at least one ticked row can be applied.
+
+The "Run installed VST3 plugins" tick is on by default. CLAP and AU
+preset transfers run the matched installed VST3 to verify its
+processor-state readback. This executes plugin code. Only use projects
+and plugin installations you trust. Untick it to refuse those checks;
+such rows are then not written. Built-in Saturn 2 and Pro-Q 4 transfers
+are optional shortcuts and do not need it.
+
+Missing, ambiguous, unverified or incompatible instances stay unchanged
+and appear without a checkmark. The window never substitutes a match
+based on an unverified filename.
+
+The text menu remains available for keyboard and script use:
+
+  pluginconverter.exe --menu
+
+  or run pluginconverter.exe --gui "project.zip" to open a project
+  directly.
+
+Text menu options:
+
+  1  Convert CLAP and AU, and repair exact plugin paths
   2  Preview plugin matches. Does not launch plugins or change files
   3  Repair matching plugin paths without changing formats
   4  Export saved VST3 presets
@@ -26,12 +55,13 @@ Double-click pluginconverter.exe to open the numbered menu:
 
 Press 0 to exit.
 
-Generic matching uses VST3 moduleinfo.json metadata or a matching identity
-in FL Studio's Installed database, plus one local VST3 candidate. The VST3
-must return compatible processor state. A matching name alone is insufficient.
+Matching is universal and uses VST3 moduleinfo.json metadata or a matching
+identity in FL Studio's Installed database, plus one local VST3 candidate.
+The VST3 must return compatible processor state. A matching name alone is
+insufficient. No list of supported plugin brands exists; any plugin whose
+installed VST3 passes this check can be converted.
 
-The CLI convert command remains available. Unlike drag-and-drop, it can
-also repair exact matching VST3 and VST2 paths. For options, open PowerShell
+The CLI convert command remains available. For options, open PowerShell
 here and run .\pluginconverter.exe --help.
 
 Check the converted copy in FL Studio. Review sound, automation, routing

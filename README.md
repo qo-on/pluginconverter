@@ -2,37 +2,43 @@
 
 **English** · [Русский](README.ru.md)
 
-pluginconverter converts supported CLAP and Audio Unit (AU) plugin instances in FL Studio projects to their installed VST3 versions. It preserves the project and each preset in a new copy.
+pluginconverter converts CLAP and Audio Unit (AU) plugin instances in FL Studio projects to their installed VST3 versions. It works for any plugin, not a fixed list: it matches each instance to the locally installed VST3 and verifies that the VST3 returns the saved settings. It preserves the project and each preset in a new copy.
 
-[Download for Windows x64](https://github.com/qo-on/pluginconverter/releases/download/v0.4.0/pluginconverter-0.4.0-windows-x64.zip) · [Latest release](https://github.com/qo-on/pluginconverter/releases/latest)
+[Download for Windows x64](https://github.com/qo-on/pluginconverter/releases/download/v0.5.0/pluginconverter-0.5.0-windows-x64.zip) · [Latest release](https://github.com/qo-on/pluginconverter/releases/latest)
 
 ## Windows quick start
 
-Extract the full Windows x64 ZIP and keep `_internal` beside `pluginconverter.exe`. Drop one or more `.flp`, `.fst` or `.zip` project files onto the EXE. The converter scans installed plugins for each project and converts compatible instances without asking questions. It saves a ` - VST3` copy beside the original only if at least one instance changes format. The original files remain unchanged.
+Extract the full Windows x64 ZIP and keep `_internal` beside `pluginconverter.exe`. Drop one or more `.flp`, `.fst` or `.zip` project files onto the EXE. The converter scans installed plugins for each project and converts its instances without asking questions. It also repairs verified plugin paths in the same copy. It saves a ` - VST3` copy beside the original only if at least one instance changes. The original files remain unchanged.
 
-Direct drag and drop converts supported plugin formats only. It does not repair unrelated paths, export presets, or substitute a match based on an unverified filename. Incompatible, missing, ambiguous or unverified instances are left unchanged.
+The quickest path is the desktop window: double-click `pluginconverter.exe` to see every plugin instance with a checkmark. Tick the conversions and path repairs you want, then press **Convert and save copy**. Click a checkmark or select a row and press Space to toggle it. The lower panel shows the full source and destination paths. The text menu is still available via `pluginconverter.exe --menu`.
 
-Generic CLAP and AU transfers run the uniquely matched installed VST3 to check that it returns the original processor state. This executes plugin code with your account's permissions. **Only drop projects you trust and use installations you trust.** If the installed plugin does not pass the state check, that instance remains unchanged.
+Drop conversion covers the same verified changes as the window, without any questions. It does not export presets or substitute a match based on an unverified filename. Incompatible, missing, ambiguous or unverified instances are left unchanged.
 
-Double-click `pluginconverter.exe` to open the numbered menu.
+Generic CLAP and AU transfers run the uniquely matched installed VST3 to check that it returns the original processor state. This executes plugin code with your account's permissions. **Only use projects and installations you trust.** In the window, untick "Run installed VST3 plugins" to refuse these checks. If the installed plugin does not pass the state check, that instance remains unchanged.
 
-1. **Convert CLAP and AU to VST3.** Convert supported instances in a selected file.
+Text menu actions:
+
+1. **Convert CLAP and AU, and repair exact plugin paths.** Convert instances and fix verified paths in one new copy.
 2. **Review plugin matches without saving.** Preview the scan and matches. This does not launch plugins or change files.
 3. **Repair paths without changing formats.** Run the separate path repair operation.
 4. **Export saved VST3 presets.** Export supported VST3 states separately.
 5. **Choose conversions and replacements manually.** Review options and choose individual actions.
 
-Press Enter at the file prompt to return to the menu or `0` at the menu to exit.
+Press Enter at the file prompt to reuse the previous project (or go back before one is chosen), and `0` at the menu to exit.
 
 ## What transfers
 
-| Source | Supported conversion |
-| --- | --- |
-| Compatible CLAP or AU effects and instruments | Windows x64 checks the saved settings against the installed VST3. Embedded VST3 presets must match the destination class and reproduce both component and controller data. |
-| FabFilter Saturn 2 CLAP | The built-in adapter preserves the supported 951-value layout and controller data. |
-| FabFilter Pro-Q 4 CLAP | The built-in adapter preserves the supported 600-value layout, controller and metadata. |
+Conversion is universal. There is no allow-list of plugin brands: any CLAP or AU effect or instrument is processed by the same generic path, as long as its installed VST3 can be identified and verified on this PC.
 
-Generic identity can be established from VST3 `moduleinfo.json` metadata or a matching class identity in FL Studio's `Installed` plugin database. The binary must exist locally, the identity and role must agree, and there must be one unambiguous candidate. A similar display name alone is not sufficient. This does not mean every CLAP or AU plugin can be converted. Format-specific state and plugin versions can be incompatible. Automation mappings and playback in FL Studio still need to be checked manually.
+| Source | Conversion |
+| --- | --- |
+| Any CLAP or AU effect or instrument | The converter identifies the installed VST3, loads the saved settings into it and requires the plugin to return matching component and controller state before writing the new copy. |
+| FabFilter Saturn 2 CLAP | Optional built-in adapter; handles the state even without a readback check. |
+| FabFilter Pro-Q 4 CLAP | Optional built-in adapter; handles the state even without a readback check. |
+
+The generic path identifies a VST3 from `moduleinfo.json` metadata or a matching class identity in FL Studio's `Installed` plugin database. The binary must exist locally, the identity and role must agree, and there must be one unambiguous candidate. A similar display name alone is not sufficient. If the installed VST3 cannot be identified or does not reproduce the saved settings, that instance stays unchanged rather than being corrupted. Format-specific state and plugin versions can still differ, and automation mappings and playback in FL Studio should be checked manually.
+
+The Saturn 2 and Pro-Q 4 adapters are conveniences for two plugins we test exhaustively; they are not the limit of support. Everything else uses the same universal transfer.
 
 ## Command line
 
@@ -44,7 +50,7 @@ python pluginconverter.py convert "My Song.zip" -o "My Song - VST3.zip"
 python pluginconverter.py convert "My Song.flp" --try-installed -o "My Song - checked.flp"
 ```
 
-The command-line `convert` also repairs exact matching VST3 and VST2 paths. It can therefore change paths as well as convert eligible instances. Its `--targets` option accepts a local JSON catalog for operations that do not run installed plugins. Installed readback checks require a fresh local scan. If no eligible instance changes, no output file is written.
+The desktop window and drag-and-drop use the same verified conversion and path repair as the command-line `convert`. Its `--targets` option accepts a local JSON catalog for operations that do not run installed plugins. Installed readback checks require a fresh local scan. If no eligible instance changes, no output file is written.
 
 ## Manual relinking and preset export
 
