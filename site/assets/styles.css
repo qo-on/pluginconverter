@@ -287,6 +287,52 @@ button:disabled,
   height: auto;
 }
 
+.signal-matrix-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35rem;
+}
+
+.signal-matrix {
+  flex: 1 1 100%;
+  width: 100%;
+  height: clamp(64px, 8vw, 117px);
+}
+
+.matrix-toggle {
+  min-height: 44px;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 560;
+  line-height: 1.2;
+}
+
+.matrix-toggle:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.matrix-toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.matrix-fallback {
+  width: 100%;
+  margin: 0;
+  color: var(--accent);
+  font-size: 0.9rem;
+  font-weight: 570;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
 .signal-hot {
   fill: var(--accent);
 }
@@ -514,6 +560,12 @@ code {
   overflow-wrap: anywhere;
 }
 
+.download-panel code {
+  border-color: currentColor;
+  background: transparent;
+  color: inherit;
+}
+
 .steps {
   margin: 0;
   padding: 0;
@@ -588,6 +640,13 @@ code {
   margin-top: 2.25rem;
   padding-top: 1rem;
   border-top: 1px solid var(--line);
+}
+
+.platform-note {
+  margin-top: 1.2rem !important;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.55;
 }
 
 .tested-intro {

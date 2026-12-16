@@ -147,17 +147,24 @@ class SiteTests(unittest.TestCase):
             for before, after in zip(levels, levels[1:]):
                 self.assertLessEqual(after, before + 1)
             for tag, attrs in markup.elements:
-                if tag in {"a", "button"} and "href" not in attrs and "data-theme-toggle" not in attrs:
+                if (tag in {"a", "button"} and "href" not in attrs
+                        and "data-theme-toggle" not in attrs and "data-matrix-toggle" not in attrs):
                     self.fail(f"Control without a destination in {language}: {tag}")
                 if tag == "button":
                     self.assertEqual(attrs.get("type"), "button")
             self.assertFalse(any("onclick" in attrs for _, attrs in markup.elements))
             self.assertIn('class="skip-link" href="#main"', path.read_text(encoding="utf-8"))
             buttons = [attrs for tag, attrs in markup.elements if tag == "button"]
-            self.assertEqual(len(buttons), 1)
-            self.assertIn("data-theme-toggle", buttons[0])
-            self.assertIn("hidden", buttons[0])
-            self.assertEqual(buttons[0].get("aria-pressed"), "false")
+            self.assertEqual(len(buttons), 2)
+            self.assertEqual({attrs.get("type") for attrs in buttons}, {"button"})
+            theme_button = next(attrs for attrs in buttons if "data-theme-toggle" in attrs)
+            matrix_button = next(attrs for attrs in buttons if "data-matrix-toggle" in attrs)
+            self.assertIn("hidden", theme_button)
+            self.assertIn("hidden", matrix_button)
+            self.assertEqual(theme_button.get("aria-pressed"), "false")
+            self.assertEqual(matrix_button.get("aria-pressed"), "false")
+            self.assertTrue(matrix_button.get("data-pause-label"))
+            self.assertTrue(matrix_button.get("data-play-label"))
 
     def test_theme_controls_and_responsive_css_are_present(self):
         css = (SITE / "assets" / "styles.css").read_text(encoding="utf-8")
@@ -165,6 +172,11 @@ class SiteTests(unittest.TestCase):
         self.assertIn('button.addEventListener("click"', script)
         self.assertIn("button.hidden = false", script)
         self.assertIn('button.setAttribute("aria-pressed"', script)
+        self.assertIn('data-matrix-toggle', script)
+        self.assertIn("requestAnimationFrame", script)
+        self.assertIn('prefers-reduced-motion', script)
+        self.assertIn("dataset.pauseLabel", script)
+        self.assertIn("dataset.playLabel", script)
         self.assertIn(":focus-visible", css)
         self.assertIn("outline-offset", css)
         self.assertIn("prefers-reduced-motion", css)
@@ -174,22 +186,25 @@ class SiteTests(unittest.TestCase):
         self.assertNotRegex(css, r"overflow\s*:\s*hidden")
         self.assertNotIn("http://", css)
         self.assertNotIn("https://", css)
+        self.assertIn(".download-panel code", css)
+        self.assertIn("background: transparent", css)
+        self.assertIn("color: inherit", css)
         for font in re.findall(r"url\(([^)]+)\)", css):
             relative = font.strip("\"'")
             self.assertTrue((SITE / "assets" / relative).is_file(), relative)
 
-    def test_matrix_is_shared_decorative_svg(self):
+    def test_matrix_is_shared_animated_canvas(self):
         patterns = []
         for language, path in PAGES.items():
             text = path.read_text(encoding="utf-8")
-            match = re.search(r'<svg class="signal-matrix".*?</svg>', text, re.S)
+            match = re.search(r'<canvas class="signal-matrix".*?</canvas>', text, re.S)
             self.assertIsNotNone(match, language)
-            svg = match.group(0)
-            self.assertIn('aria-hidden="true"', svg)
-            self.assertIn('focusable="false"', svg)
-            self.assertGreaterEqual(svg.count("<rect"), 50)
-            self.assertIn("signal-hot", svg)
-            patterns.append(svg)
+            canvas = match.group(0)
+            self.assertIn('data-matrix', canvas)
+            self.assertIn('CLAP → VST3', canvas)
+            self.assertIn('data-matrix-toggle', text)
+            self.assertIn("requestAnimationFrame", (SITE / "assets" / "site.js").read_text(encoding="utf-8"))
+            patterns.append(re.sub(r'aria-label="[^"]+"', 'aria-label=""', canvas))
         self.assertEqual(patterns[0], patterns[1])
 
     def test_light_and_dark_palette_pass_contrast(self):
@@ -220,6 +235,10 @@ class SiteTests(unittest.TestCase):
         self.assertIn("tests, not limits", en)
         self.assertIn("Проверено на практике", ru)
         self.assertIn("не ограничения", ru)
+        self.assertIn("macOS", en)
+        self.assertIn("macOS", ru)
+        self.assertIn("Windows x64 only", en)
+        self.assertIn("только в Windows x64", ru)
         self.assertTrue(re.search(r"[А-Яа-яЁё]", ru))
 
     def test_translations_keep_the_same_structure(self):
