@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>pluginconverter: перенос плагинов FL Studio из CLAP и AU в VST3</title>
+    <meta name="description" content="pluginconverter переносит совместимые экземпляры плагинов CLAP и Audio Unit в проектах FL Studio на установленные версии VST3 и сохраняет настройки в новой копии.">
+    <link rel="canonical" href="https://qo-on.github.io/pluginconverter/ru/">
+    <link rel="alternate" hreflang="en" href="https://qo-on.github.io/pluginconverter/">
+    <link rel="alternate" hreflang="ru" href="https://qo-on.github.io/pluginconverter/ru/">
+    <link rel="alternate" hreflang="x-default" href="https://qo-on.github.io/pluginconverter/">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="pluginconverter для FL Studio">
+    <meta property="og:description" content="Переносите совместимые плагины CLAP и AU на установленные версии VST3, сохраняйте настройки в новой копии и оставляйте оригинал проекта нетронутым.">
+    <meta property="og:url" content="https://qo-on.github.io/pluginconverter/ru/">
+    <meta property="og:locale" content="ru_RU">
+    <meta property="og:image" content="https://qo-on.github.io/pluginconverter/assets/desktop-window.png">
+    <meta property="og:image:width" content="1080">
+    <meta property="og:image:height" content="640">
+    <meta property="og:image:alt" content="Окно pluginconverter с демонстрационным проектом: отмечены преобразования плагинов в VST3 и исправление пути.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="theme-color" content="#f7f3e9" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#151612" media="(prefers-color-scheme: dark)">
+    <link rel="preload" href="../assets/fonts/inter-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="../assets/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="../assets/styles.css">
+    <script>
+      try {
+        const saved = localStorage.getItem("pluginconverter-theme");
+        if (saved === "light" || saved === "dark") {
+          document.documentElement.dataset.theme = saved;
+        }
+      } catch (_error) {}
+    </script>
+    <script src="../assets/site.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Перейти к содержимому</a>
+
+    <header class="site-header">
+      <div class="shell header-inner">
+        <a class="wordmark" href="./" aria-label="pluginconverter, начало страницы">
+          pluginconverter
+          <span class="wordmark-note">для FL Studio</span>
+        </a>
+        <nav class="primary-nav" aria-label="Основная навигация">
+          <a href="#how-it-works">Как это работает</a>
+          <a href="#compatibility">Совместимость</a>
+          <a href="#download">Скачать</a>
+        </nav>
+        <div class="header-actions">
+          <button class="theme-toggle" type="button" data-theme-toggle aria-pressed="false" hidden>Тёмная тема</button>
+          <div class="lang-switch" role="group" aria-label="Язык">
+            <a href="../" lang="en" hreflang="en">EN</a>
+            <a href="./" lang="ru" hreflang="ru" aria-current="page">RU</a>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero shell" aria-labelledby="hero-title">
+        <div class="signal-band">
+          <svg class="signal-matrix" viewBox="0 0 1077 117" width="1077" height="117" aria-hidden="true" focusable="false"><rect x="0" y="0" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="45" y="0" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="90" y="0" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="240" y="0" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="315" y="0" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="360" y="0" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="510" y="0" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="585" y="0" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="630" y="0" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="855" y="0" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="900" y="0" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="60" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="90" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="120" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="150" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="315" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="390" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="420" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="480" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="585" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="615" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="645" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="675" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="840" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="915" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="945" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="1005" y="15" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="0" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="30" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="60" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="90" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="120" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="150" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="285" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="315" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="345" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="375" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="405" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="600" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="630" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="660" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="690" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="945" y="30" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="45" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="90" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="120" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="165" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="315" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="345" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="375" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="420" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="495" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="540" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="600" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="645" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="720" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="870" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="900" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="930" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="945" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="1050" y="45" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="0" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="45" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="75" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="120" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="135" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="180" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="270" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="345" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="390" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="405" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="540" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="615" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="660" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="675" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="885" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="930" y="60" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="30" y="75" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="75" y="75" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="135" y="75" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="195" y="75" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="360" y="75" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="420" y="75" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="480" y="75" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="540" y="75" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="585" y="75" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="630" y="75" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="645" y="75" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="705" y="75" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="870" y="75" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="915" y="75" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="60" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="75" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="150" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="225" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="360" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="375" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="525" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="540" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="600" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="660" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="675" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="690" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="840" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="900" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="990" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.22"/><rect x="1065" y="90" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="45" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="60" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="180" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="300" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="390" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="405" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="420" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="525" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="540" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.82"/><rect x="630" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="645" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="765" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="870" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.42"/><rect x="885" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect x="1005" y="105" width="12" height="12" fill="currentColor" fill-opacity="0.62"/><rect class="signal-hot" x="360" y="60" width="12" height="12"/><rect class="signal-hot" x="375" y="60" width="12" height="12"/><rect class="signal-hot" x="390" y="60" width="12" height="12"/><rect class="signal-hot" x="390" y="75" width="12" height="12"/><rect class="signal-hot" x="765" y="45" width="12" height="12"/><rect class="signal-hot" x="780" y="45" width="12" height="12"/><rect class="signal-hot" x="795" y="45" width="12" height="12"/><rect class="signal-hot" x="795" y="60" width="12" height="12"/><rect class="signal-hot" x="495" y="15" width="12" height="12"/><rect class="signal-hot" x="510" y="15" width="12" height="12"/><rect class="signal-hot" x="840" y="90" width="12" height="12"/><rect class="signal-hot" x="855" y="90" width="12" height="12"/></svg>
+        </div>
+        <div class="hero-main">
+          <p class="eyebrow">Конвертер проектов FL Studio</p>
+          <h1 id="hero-title">
+            <span>Сохраните проект.</span>
+            <span class="accent-line">Смените формат.</span>
+          </h1>
+          <div class="hero-details">
+            <div class="hero-copy">
+              <p class="lead">pluginconverter переносит совместимые экземпляры плагинов CLAP и Audio Unit из проектов FL Studio в установленные на компьютере версии VST3. Сохранённые настройки попадают в новую копию, а оригинал проекта остаётся нетронутым.</p>
+              <div class="actions">
+                <a class="button" href="https://github.com/qo-on/pluginconverter/releases/latest">Скачать для Windows</a>
+                <a class="text-link" href="#compatibility">Посмотреть совместимость</a>
+              </div>
+            </div>
+            <aside class="hero-facts" aria-label="Поддерживаемые файлы и форматы">
+              <dl>
+                <dt>Исходные форматы</dt>
+                <dd>CLAP, Audio Unit</dd>
+                <dt>Назначение</dt>
+                <dd>VST3</dd>
+                <dt>Файлы проектов</dt>
+                <dd>.flp, .fst, .zip</dd>
+                <dt>Платформа</dt>
+                <dd>Windows x64</dd>
+              </dl>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <figure class="product-shot shell">
+        <div class="shot-frame">
+          <img src="../assets/desktop-window.png" width="1080" height="640" decoding="async" fetchpriority="high" alt="Окно pluginconverter с демонстрационным проектом FL Studio: отмечены преобразования CLAP и Audio Unit в VST3 и исправление пути.">
+        </div>
+        <figcaption><strong>Демонстрационный проект в окне программы.</strong> Отметьте преобразования и исправления путей, посмотрите исходный и новый пути, затем сохраните одну новую копию.</figcaption>
+      </figure>
+
+      <section class="section" id="how-it-works" aria-labelledby="how-title">
+        <div class="shell how-grid">
+          <div class="section-head">
+            <p class="eyebrow">Процесс</p>
+            <h2 id="how-title">Два способа запуска и один путь преобразования.</h2>
+            <p class="how-intro">Начните с перетаскивания проекта или откройте окно, чтобы выбрать каждое изменение вручную.</p>
+            <p class="small-note">Нужно текстовое меню? Запустите <code>pluginconverter.exe --menu</code>.</p>
+          </div>
+          <ol class="steps">
+            <li>
+              <span class="step-index" aria-hidden="true">01</span>
+              <div>
+                <h3>Перетащите проект</h3>
+                <p>Перетащите один или несколько файлов <code>.flp</code>, <code>.fst</code> или <code>.zip</code> на <code>pluginconverter.exe</code>. Для каждого проекта программа заново проверит установленные плагины, преобразует совместимые экземпляры и исправит точно совпадающие пути к плагинам в копии. Копия с пометкой <code> - VST3</code> сохраняется рядом с оригиналом, только если изменился хотя бы один формат. Вопросов не будет.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-index" aria-hidden="true">02</span>
+              <div>
+                <h3>Или проверьте вручную</h3>
+                <p>Дважды щёлкните по EXE, чтобы открыть окно. Каждый экземпляр плагина появится в списке с галочкой. Отметьте нужные преобразования и исправления путей, посмотрите исходный и новый пути, затем сохраните одну копию.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-index" aria-hidden="true">03</span>
+              <div>
+                <h3>Проверьте копию</h3>
+                <p>Перед записью pluginconverter сверяет сохранённые настройки с ответом установленного VST3. Это не заменяет проверку в FL Studio. Откройте новую копию и проверьте звук, автоматизацию и маршрутизацию.</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="section section-compat" id="compatibility" aria-labelledby="compat-title">
+        <div class="shell compat-grid">
+          <div class="section-head">
+            <p class="eyebrow">Совместимость</p>
+            <h2 id="compat-title">Без фиксированного списка брендов.</h2>
+            <p class="format-flow" aria-label="CLAP и Audio Unit в VST3">
+              <span>CLAP + AU</span>
+              <span class="flow-arrow" aria-hidden="true">→</span>
+              <span>VST3</span>
+            </p>
+            <p class="lead">pluginconverter находит для каждого эффекта или инструмента CLAP и Audio Unit установленный на компьютере VST3. У совпадения должны быть известный идентификатор класса и подходящий тип плагина. Если плагин не удаётся определить или он не восстанавливает сохранённые настройки, экземпляр остаётся без изменений.</p>
+            <dl class="spec-list">
+              <dt>Файлы проектов</dt>
+              <dd>FL Studio (.flp, .fst, .zip)</dd>
+              <dt>Исходные форматы</dt>
+              <dd>CLAP, Audio Unit (эффекты и инструменты)</dd>
+              <dt>Назначение</dt>
+              <dd>Установленные VST3</dd>
+              <dt>Платформа</dt>
+              <dd>Windows x64</dd>
+            </dl>
+          </div>
+          <div class="compat-detail">
+            <h3>Проверено на практике</h3>
+            <p class="fine tested-intro">Это результаты проверок, а не ограничения. Другие совместимые плагины проходят тот же путь.</p>
+            <ul class="tested-list">
+              <li>
+                <h4>FabFilter Pro-Q 4</h4>
+                <p>Эффект CLAP. В тестовом проекте сохранены значения параметров, данные контроллера и метаданные.</p>
+              </li>
+              <li>
+                <h4>Auto-Key</h4>
+                <p>Эффект Audio Unit. Сопоставлен с установленным VST3, сохранённые настройки сверены чтением состояния.</p>
+              </li>
+              <li>
+                <h4>Смешанные проекты FL Studio</h4>
+                <p>При записи копии сохранились экземпляры плагинов, аудиофайлы и уже привязанные записи VST3.</p>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="verification" aria-labelledby="verify-title">
+        <div class="shell verify-grid">
+          <div class="section-head">
+            <p class="eyebrow">Что значит проверка</p>
+            <h2 id="verify-title">Одного совпадения имени недостаточно.</h2>
+            <p>pluginconverter получает идентификатор класса из базы плагинов FL Studio или метаданных пакета VST3. Он загружает сохранённые настройки в установленный плагин и требует, чтобы тот вернул их без изменений. Неоднозначные и несовместимые экземпляры пропускаются.</p>
+          </div>
+          <div class="verify-notes">
+            <div class="note">
+              <h3>Он может запускать установленные плагины</h3>
+              <p>Для проверки конвертер может запустить установленный VST3 с правами вашей учётной записи. Используйте только проекты и плагины, которым доверяете. В окне можно снять галочку проверки, чтобы не запускать плагины.</p>
+            </div>
+            <div class="note">
+              <h3>Сверка состояния не проверяет звучание</h3>
+              <p>Автоматизацию, маршрутизацию и активацию плагинов всё ещё нужно проверить в FL Studio. Новая копия создаётся, только если есть допустимые изменения.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section-download" id="download" aria-labelledby="download-title">
+        <div class="shell download-panel">
+          <div>
+            <p class="eyebrow">Windows x64</p>
+            <h2 id="download-title">Скачайте pluginconverter.</h2>
+            <p class="download-body">Возьмите последнюю сборку на GitHub. Распакуйте архив целиком, оставьте папку <code>_internal</code> рядом с <code>pluginconverter.exe</code>, затем перетащите на EXE проект или дважды щёлкните по нему, чтобы сначала выбрать изменения.</p>
+            <div class="actions">
+              <a class="button" href="https://github.com/qo-on/pluginconverter/releases/latest">Скачать для Windows</a>
+            </div>
+            <p class="fine">У EXE нет цифровой подписи, поэтому Windows может показать предупреждение SmartScreen. Проекты обрабатываются локально. Конвертер их никуда не загружает.</p>
+          </div>
+          <div class="download-links">
+            <p>Ещё на GitHub</p>
+            <ul>
+              <li><a href="https://github.com/qo-on/pluginconverter/blob/main/README.ru.md">Документация</a></li>
+              <li><a href="https://github.com/qo-on/pluginconverter/blob/main/README.ru.md#командная-строка">Портативная версия CLI</a></li>
+              <li><a href="https://github.com/qo-on/pluginconverter">Исходный код</a></li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="shell footer-inner">
+        <p class="footer-tagline">pluginconverter для FL Studio на Windows.</p>
+        <nav class="footer-nav" aria-label="Ссылки в подвале">
+          <a href="https://github.com/qo-on/pluginconverter">GitHub</a>
+          <a href="https://github.com/qo-on/pluginconverter/releases">Релизы</a>
+          <a href="https://github.com/qo-on/pluginconverter/blob/main/README.ru.md">Документация</a>
+        </nav>
+        <p class="footer-fine">Независимый проект. Не связан с Image-Line.</p>
+      </div>
+    </footer>
+  </body>
+</html>

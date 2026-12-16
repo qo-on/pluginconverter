@@ -15,12 +15,16 @@ CORE = ('pluginconverter.py', 'flp_events.py', 'package_copy.py', 'saturn_preset
 EXTRAS = ('README.md', 'README.ru.md', 'CONVERSION-ARCHITECTURE.md', 'build_release.py',
           'windows_console.py', 'gui.py', 'gui_model.py', 'build_windows.py', 'requirements-build.txt',
           'WINDOWS.txt', 'RELEASE.md', 'CHANGELOG.md', '.gitignore', '.gitattributes',
-          '.github/workflows/release.yml', '.github/ISSUE_TEMPLATE/bug_report.md',
+          '.github/workflows/release.yml', '.github/workflows/pages.yml', '.github/ISSUE_TEMPLATE/bug_report.md',
+          'site/index.html', 'site/ru/index.html', 'site/.nojekyll',
+          'site/assets/styles.css', 'site/assets/site.js', 'site/assets/desktop-window.png',
+          'site/assets/fonts/inter-latin-wght-normal.woff2', 'site/assets/fonts/inter-cyrillic-wght-normal.woff2',
+          'site/assets/fonts/Inter-LICENSE.txt',
           'tests/check_release.py', 'verify_release.py')
 TESTS = ('test_fl_database', 'test_flp_events', 'test_inspection_paths', 'test_package_copy',
          'test_platform_paths', 'test_pluginconverter', 'test_relink', 'test_saturn_preset', 'test_wrapper_metadata',
          'test_guided', 'test_native_fl', 'test_vst3_preset', 'test_mixed', 'test_transfer', 'test_convert',
-         'test_pro_q', 'test_generic_matching', 'test_gui_model')
+         'test_pro_q', 'test_generic_matching', 'test_gui_model', 'test_site')
 
 
 def build_archive(path, members):
