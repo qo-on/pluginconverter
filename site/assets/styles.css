@@ -282,11 +282,6 @@ button:disabled,
   color: var(--ink);
 }
 
-.signal-matrix {
-  width: 100%;
-  height: auto;
-}
-
 .signal-matrix-wrap {
   display: flex;
   flex-wrap: wrap;
@@ -298,7 +293,23 @@ button:disabled,
 .signal-matrix {
   flex: 1 1 100%;
   width: 100%;
-  height: clamp(64px, 8vw, 117px);
+  height: clamp(122px, 13.5vw, 196px);
+}
+
+.signal-meta {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-top: 0.15rem;
+  border-top: 1px solid var(--line);
+}
+
+.signal-caption {
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 560;
 }
 
 .matrix-toggle {
@@ -607,6 +618,10 @@ code {
   background: var(--surface);
 }
 
+.section-functions {
+  background: var(--bg);
+}
+
 .compat-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
@@ -634,6 +649,64 @@ code {
 
 .compat-grid .lead {
   color: var(--muted);
+}
+
+.direction-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem 2.25rem;
+  margin-top: 2.25rem;
+}
+
+.direction-item {
+  padding-top: 1rem;
+  border-top: 1px solid var(--ink);
+}
+
+.direction-label,
+.platform-label {
+  margin: 0 0 0.65rem;
+  color: var(--accent);
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+
+.direction-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.55rem;
+  margin: 0 0 0.75rem;
+  color: var(--ink);
+  font-size: clamp(1.35rem, 2.5vw, 2.3rem);
+  font-weight: 590;
+  letter-spacing: -0.045em;
+  line-height: 1.05;
+}
+
+.direction-item > p:last-child,
+.platform-item > p:last-child {
+  margin-bottom: 0;
+  color: var(--muted);
+  font-size: 0.96rem;
+  line-height: 1.55;
+}
+
+.platform-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem 2.25rem;
+  margin-top: 2.25rem;
+}
+
+.platform-item {
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.platform-item h3 {
+  margin-bottom: 0.55rem;
+  font-size: 1.15rem;
 }
 
 .spec-list {
@@ -860,7 +933,9 @@ code {
   .how-grid,
   .compat-grid,
   .verify-grid,
-  .download-panel {
+  .download-panel,
+  .direction-grid,
+  .platform-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 

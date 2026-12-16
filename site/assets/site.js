@@ -1,69 +1,73 @@
 (() => {
   const root = document.documentElement;
-  const button = document.querySelector("[data-theme-toggle]");
-  if (button) {
+  const themeButton = document.querySelector("[data-theme-toggle]");
+
+  if (themeButton) {
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
     const isDark = () =>
       root.dataset.theme === "dark" ||
       (!root.dataset.theme && scheme.matches);
 
-    const sync = () => {
-      button.setAttribute("aria-pressed", String(isDark()));
+    const syncTheme = () => {
+      themeButton.setAttribute("aria-pressed", String(isDark()));
     };
 
-    button.hidden = false;
-    sync();
-
-    button.addEventListener("click", () => {
+    themeButton.hidden = false;
+    syncTheme();
+    themeButton.addEventListener("click", () => {
       const next = isDark() ? "light" : "dark";
       root.dataset.theme = next;
       try {
         localStorage.setItem("pluginconverter-theme", next);
       } catch (_error) {
-        // The toggle still works for this page if storage is unavailable.
+        // The toggle still works for this page when storage is unavailable.
       }
-      sync();
+      syncTheme();
     });
-
     if (typeof scheme.addEventListener === "function") {
-      scheme.addEventListener("change", sync);
+      scheme.addEventListener("change", syncTheme);
     }
   }
 
-  const matrix = document.querySelector("[data-matrix]");
-  if (!matrix) return;
+  const canvas = document.querySelector("[data-matrix]");
+  if (!canvas) return;
 
-  const toggle = matrix.parentElement.querySelector("[data-matrix-toggle]");
+  const toggle = canvas.parentElement.querySelector("[data-matrix-toggle]");
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const glyphs = {
     " ": ["   ", "   ", "   ", "   ", "   ", "   ", "   "],
-    "C": ["####", "#   ", "#   ", "#   ", "#   ", "#   ", "####"],
-    "L": ["#   ", "#   ", "#   ", "#   ", "#   ", "#   ", "####"],
-    "A": [" ### ", "#   #", "#   #", "#####", "#   #", "#   #", "#   #"],
+    "C": [" ####", "#    ", "#    ", "#    ", "#    ", "#    ", " ####"],
+    "E": ["#####", "#    ", "#    ", "#### ", "#    ", "#    ", "#####"],
+    "G": [" ####", "#    ", "#    ", "#  ##", "#   #", "#   #", " ####"],
+    "I": ["#####", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "#####"],
+    "L": ["#    ", "#    ", "#    ", "#    ", "#    ", "#    ", "#####"],
+    "N": ["#   #", "##  #", "# # #", "#  ##", "#   #", "#   #", "#   #"],
+    "O": [" ### ", "#   #", "#   #", "#   #", "#   #", "#   #", " ### "],
     "P": ["#### ", "#   #", "#   #", "#### ", "#    ", "#    ", "#    "],
+    "R": ["#### ", "#   #", "#   #", "#### ", "# #  ", "#  # ", "#   #"],
+    "T": ["#####", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "#####"],
+    "U": ["#   #", "#   #", "#   #", "#   #", "#   #", "#   #", " ### "],
     "V": ["#   #", "#   #", "#   #", "#   #", "#   #", " # # ", "  #  "],
-    "S": [" ####", "#    ", "#    ", " ### ", "    #", "    #", "#### "],
-    "T": ["#####", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "  #  "],
-    "3": ["#### ", "    #", "    #", " ### ", "    #", "    #", "#### "],
-    "→": ["   # ", "  ## ", "#####", "  ## ", "   # ", "     ", "     "],
   };
-  const message = "CLAP → VST3";
-  const text = [...message];
-  const rows = 7;
-  const textColumns = text.reduce((total, character) => total + glyphs[character][0].length + 1, 0) - 1;
-  const context = matrix.getContext("2d");
+  const message = "PLUGIN CONVERTER";
+  const glyphRows = 7;
+  const context = canvas.getContext("2d");
   if (!context) {
-    matrix.classList.add("is-fallback");
+    canvas.classList.add("is-fallback");
     return;
   }
 
+  let scale = 1;
+  let gap = 1;
+  let textColumns = 0;
+  let textCells = [];
   let cell = 4;
-  let originX = 0;
-  let originY = 0;
   let columns = 0;
   let matrixRows = 0;
-  let running = !reducedMotion.matches;
+  let originX = 0;
+  let originY = 0;
   let frameId = 0;
+  let running = !reducedMotion.matches;
   let start = performance.now();
   let pausedAt = 0;
   let ink = "#171812";
@@ -75,52 +79,74 @@
     accent = styles.getPropertyValue("--accent").trim() || accent;
   };
 
-  const squash = (x, y) => {
-    if (x < 0 || x >= columns || y < 0 || y >= matrixRows) return "";
+  const noise = (x, y) => {
     const value = Math.abs(Math.sin((x + 1) * 12.9898 + (y + 1) * 78.233) * 43758.5453);
     return value - Math.floor(value);
   };
 
+  const setText = (nextScale, nextGap) => {
+    scale = nextScale;
+    gap = nextGap;
+    textCells = [];
+    let x = 0;
+    for (const character of message) {
+      const rows = glyphs[character];
+      const width = rows[0].length;
+      rows.forEach((values, row) => {
+        [...values].forEach((value, column) => {
+          if (value !== "#") return;
+          for (let dy = 0; dy < scale; dy += 1) {
+            for (let dx = 0; dx < scale; dx += 1) {
+              textCells.push([x + column * scale + dx, row * scale + dy]);
+            }
+          }
+        });
+      });
+      x += width * scale + gap;
+    }
+    textColumns = x - gap;
+  };
+
   const resize = () => {
-    const width = matrix.clientWidth;
-    const height = matrix.clientHeight;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
-    matrix.width = Math.max(1, Math.round(width * ratio));
-    matrix.height = Math.max(1, Math.round(height * ratio));
+    canvas.width = Math.max(1, Math.round(width * ratio));
+    canvas.height = Math.max(1, Math.round(height * ratio));
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    cell = Math.max(3, Math.min(10, Math.floor(Math.min((width - 32) / (textColumns + 8), (height - 18) / rows))));
+
+    const nextScale = width >= 760 ? 2 : 1;
+    setText(nextScale, nextScale === 2 ? 2 : 1);
+    const textHeight = glyphRows * scale;
+    cell = Math.max(
+      scale === 1 ? 3 : 2,
+      Math.min(
+        10,
+        Math.floor(Math.min((width - 28) / (textColumns + 8), (height - 24) / textHeight)),
+      ),
+    );
     columns = Math.ceil(width / cell);
     matrixRows = Math.ceil(height / cell);
     originX = (width - textColumns * cell) / 2;
-    originY = (height - rows * cell) / 2;
+    originY = (height - textHeight * cell) / 2;
     palette();
   };
 
-  const textCells = new Set();
-  text.forEach((character, index) => {
-    const rowsForCharacter = glyphs[character];
-    const offset = text.slice(0, index).reduce(
-      (total, previous) => total + glyphs[previous][0].length + 1, 0);
-    rowsForCharacter.forEach((values, row) => {
-      [...values].forEach((value, column) => {
-        if (value === "#") textCells.add(`${offset + column},${row}`);
-      });
-    });
-  });
-
   const draw = (now) => {
     const elapsed = running ? (now - start) / 1000 : pausedAt / 1000;
-    const width = matrix.clientWidth;
-    const height = matrix.clientHeight;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
     context.clearRect(0, 0, width, height);
     const scan = (elapsed * 20) % (columns + 12) - 6;
+    const secondScan = (elapsed * 11 + columns * 0.55) % (columns + 12) - 6;
 
     for (let row = 0; row < matrixRows; row += 1) {
       for (let column = 0; column < columns; column += 1) {
-        const noise = squash(column, row);
-        const wave = Math.exp(-Math.pow((column - scan) / 3.2, 2));
-        if (noise < 0.15 + wave * 0.18) {
-          context.globalAlpha = 0.05 + noise * 0.13 + wave * 0.18;
+        const random = noise(column, row);
+        const wave = Math.exp(-Math.pow((column - scan) / 3.4, 2));
+        const secondWave = Math.exp(-Math.pow((column - secondScan) / 6.5, 2));
+        if (random < 0.17 + wave * 0.18 + secondWave * 0.08) {
+          context.globalAlpha = 0.045 + random * 0.12 + wave * 0.2 + secondWave * 0.09;
           context.fillStyle = ink;
           context.fillRect(column * cell, row * cell, cell - 1, cell - 1);
         }
@@ -128,15 +154,17 @@
     }
 
     const textX = originX / cell;
-    textCells.forEach((key) => {
-      const [column, row] = key.split(",").map(Number);
+    textCells.forEach(([column, row]) => {
       const distance = Math.abs(column + textX - scan);
-      const wave = Math.exp(-Math.pow(distance / 4.2, 2));
-      const x = originX + column * cell;
-      const y = originY + row * cell;
-      context.globalAlpha = 0.72 + wave * 0.28;
+      const wave = Math.exp(-Math.pow(distance / 4.6, 2));
+      context.globalAlpha = 0.7 + wave * 0.3;
       context.fillStyle = accent;
-      context.fillRect(Math.round(x), Math.round(y), cell - 1, cell - 1);
+      context.fillRect(
+        Math.round(originX + column * cell),
+        Math.round(originY + row * cell),
+        cell - 1,
+        cell - 1,
+      );
     });
     context.globalAlpha = 1;
   };
@@ -151,12 +179,12 @@
   };
 
   const syncMotion = () => {
-    const canMove = !reducedMotion.matches;
-    if (!canMove) {
+    if (reducedMotion.matches) {
       running = false;
       pausedAt = 0;
       if (toggle) toggle.hidden = true;
       if (frameId) window.cancelAnimationFrame(frameId);
+      frameId = 0;
       draw(performance.now());
       return;
     }
@@ -165,9 +193,8 @@
       toggle.textContent = running ? toggle.dataset.pauseLabel : toggle.dataset.playLabel;
       toggle.setAttribute("aria-pressed", String(!running));
     }
-    if (running) {
-      start = performance.now() - pausedAt;
-      if (!frameId) frameId = window.requestAnimationFrame(tick);
+    if (running && !frameId) {
+      frameId = window.requestAnimationFrame(tick);
     }
   };
 
@@ -176,7 +203,7 @@
       running = !running;
       if (running) {
         start = performance.now() - pausedAt;
-        if (!frameId) frameId = window.requestAnimationFrame(tick);
+        frameId = window.requestAnimationFrame(tick);
       } else {
         pausedAt = performance.now() - start;
         window.cancelAnimationFrame(frameId);
@@ -200,7 +227,7 @@
     new ResizeObserver(() => {
       resize();
       draw(performance.now());
-    }).observe(matrix);
+    }).observe(canvas);
   } else {
     window.addEventListener("resize", () => {
       resize();
