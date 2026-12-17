@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import plistlib
 import re
 import struct
@@ -27,8 +28,11 @@ import saturn_preset
 import vst3_preset
 
 
-VERSION = '0.5.1'
-EXACT = {'VST3': 'exact_vst3_guid', 'VST2': 'exact_vst2_id', 'CLAP': 'exact_clap_id'}
+VERSION = '1.0.0'
+EXACT = {'VST3': 'exact_vst3_guid', 'VST2': 'exact_vst2_id', 'CLAP': 'exact_clap_id', 'AU': 'exact_au_component'}
+WAVES_REPAIR_IDENTITY = 'waves_product_file'
+IDENTITY_KINDS = {'VST3': 'vst3_guid', 'VST2': 'vst2_id', 'CLAP': 'clap_id', 'AU': 'au_component'}
+CONVERSION_OPERATIONS = ('clap_to_vst3', 'au_to_vst3', 'vst3_to_clap', 'vst3_to_au')
 PLUGIN_SUFFIXES = ("vst3", "component", "aaxplugin", "clap", "vst", "aax", "lv2", "dll", "so")
 PATH_RE = re.compile(
     r"(?P<path>(?:[A-Za-z]:[\\/]|/)[^\x00\r\n<>\"|]*?\.(?:"
@@ -213,6 +217,11 @@ def catalog_id(target):
         return value.upper() if int(value, 16) not in (0, 0xffffffff) else None
     if fmt == 'CLAP' and namespace == 'CLAP ID':
         return value
+    if fmt == 'AU' and namespace == 'AudioComponentDescription':
+        identity = value[3:] if value.startswith('AU:') else value
+        parts = identity.split(':')
+        if len(parts) == 3 and all(len(part) == 4 and part.isascii() and part.isprintable() for part in parts):
+            return identity
     return None
 
 
@@ -264,15 +273,38 @@ def target_candidates(reference: PluginReference, catalog: dict[str, object], wr
                 "binary_exists": target.get("binary_exists"),
                 "plugin_id": target.get("plugin_id"),
                 "plugin_id_namespace": target.get("plugin_id_namespace") or ('FL VST3 GUID' if identifier else None),
+                "plugin_version": target.get("plugin_version"),
+                "role": target.get("role"),
                 "identity_match": identity,
                 "format_change": reference.format.casefold() != target_format.casefold(),
                 "state_compatibility": "unknown; requires plugin and host validation",
             }
         )
+    if (wrapper is not None and wrapper.format == 'VST3'
+            and not any(item['identity_match'] == EXACT['VST3'] for item in candidates)):
+        repair = waves_shell_repair_path(wrapper, catalog)
+        if repair:
+            product = flp.waves_product(wrapper) or {}
+            candidates.append({
+                "name": product.get('name') or wrapper.fields.get(54, b'').decode('utf-8', 'replace'),
+                "vendor": 'Waves',
+                "format": 'VST3',
+                "binary_path": repair,
+                "binary_exists": True,
+                "plugin_id": wrapper.identifier,
+                "plugin_id_namespace": 'FL VST3 GUID',
+                "plugin_version": product.get('version'),
+                "role": wrapper.role,
+                "identity_match": WAVES_REPAIR_IDENTITY,
+                "identity_source": 'waves_bundle',
+                "identity_verified": False,
+                "format_change": False,
+                "state_compatibility": 'unchanged; only the WaveShell container path changes',
+            })
     strong = {item['format'].upper() for item in candidates
-              if item['identity_match'] in (*EXACT.values(), 'mapped_preset_class')}
+              if item['identity_match'] in (*EXACT.values(), 'mapped_preset_class', WAVES_REPAIR_IDENTITY)}
     return [item for item in candidates if item['format'].upper() not in strong
-            or item['identity_match'] in (*EXACT.values(), 'mapped_preset_class')]
+            or item['identity_match'] in (*EXACT.values(), 'mapped_preset_class', WAVES_REPAIR_IDENTITY)]
 
 
 def project_payloads(file_path: Path) -> Iterable[tuple[str, bytes]]:
@@ -405,6 +437,30 @@ def project_report_records(
                     record['wrapper']['conversion'] = format_option(wrapper, catalog)
                 except (ValueError, OSError) as error:
                     record['wrapper']['conversion_skip_reason'] = str(error)
+            if wrapper is not None and catalog is not None:
+                try:
+                    candidates = record["target_candidates"]
+                    decisions = {}
+                    decisions['auto'] = decision_dict(resolve_action(wrapper, catalog, requested=None,
+                                                                    candidates=candidates))
+                    formats = ['VST3', 'CLAP', 'AU']
+                    if wrapper.format == 'VST2':
+                        formats.append('VST2')
+                    for fmt in formats:
+                        decisions[fmt] = decision_dict(resolve_action(wrapper, catalog, requested=fmt,
+                                                                      candidates=candidates))
+                    record['decisions'] = decisions
+                    auto = decisions['auto']
+                    record['wrapper']['resolve'] = {
+                        'auto': True,
+                        'auto_decision': auto,
+                        'identity_evidence': auto.get('identity_evidence'),
+                        'requires_readback': bool(auto.get('requires_readback')),
+                        'verification': auto.get('verification'),
+                        'installed_formats': list(auto.get('installed_formats') or []),
+                    }
+                except (ValueError, OSError) as error:
+                    record['wrapper']['resolve_error'] = str(error)
             reference_records.append(record)
         projects.append(
             {
@@ -670,6 +726,7 @@ def waves_installation(catalog):
     if not isinstance(catalog, dict):
         return None
     shell = None
+    shell_path = None
     products = {}
     for target in catalog.get("plugins", []) or []:
         if not isinstance(target, dict) or str(target.get("format", "")).casefold() != 'vst3':
@@ -677,13 +734,119 @@ def waves_installation(catalog):
         path = str(target.get("binary_path") or "")
         if 'waveshell' not in path.casefold():
             continue
+        shell_path = shell_path or path
         shell = shell or os.path.basename(path)
         name = str(target.get("name") or "").strip()
         if name:
             products.setdefault(normalized_name(name), name)
     if not shell:
         return None
-    return {"shell": shell, "products": sorted(products.values(), key=str.casefold)}
+    return {"shell": shell, "path": shell_path,
+            "products": sorted(products.values(), key=str.casefold)}
+
+
+_WAVES_BUNDLE_CACHE: dict = {}
+
+
+def _waves_folder_mtime(path: Path):
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def waves_bundle_names():
+    """Names of Waves products whose files are installed, lowercased and alphanumeric."""
+    bases = tuple(base for base in (os.environ.get('ProgramFiles(x86)'), os.environ.get('ProgramFiles')) if base)
+    folders = []
+    for base in bases:
+        try:
+            folders.extend(sorted((Path(base) / 'Waves').glob('Plug-Ins V*')))
+        except OSError:
+            continue
+    signature = (bases, tuple((str(folder), _waves_folder_mtime(folder)) for folder in folders))
+    cached = _WAVES_BUNDLE_CACHE.get(signature)
+    if cached is not None:
+        return cached
+    names = set()
+    for folder in folders:
+        try:
+            bundles = list(folder.glob('*.bundle'))
+        except OSError:
+            continue
+        for bundle in bundles:
+            stem = bundle.stem
+            names.add(normalized_name(stem))
+            alias = re.sub(r'\s+(?:Mono|Stereo)$', '', stem, flags=re.IGNORECASE)
+            names.add(normalized_name(alias))
+    _WAVES_BUNDLE_CACHE.clear()
+    _WAVES_BUNDLE_CACHE[signature] = names
+    return names
+
+
+def _waves_cache_clear():
+    _WAVES_BUNDLE_CACHE.clear()
+
+
+waves_bundle_names.cache_clear = _waves_cache_clear
+
+
+def _waves_product_aliases(name):
+    base = re.sub(r'\s+(?:Mono|Stereo)$', '', str(name or '').strip(), flags=re.IGNORECASE)
+    return {value for value in (normalized_name(str(name or '')), normalized_name(base)) if value}
+
+
+def _installed_wave_shells(catalog):
+    shells = {}
+    for target in catalog.get('plugins', []) or []:
+        if not isinstance(target, dict) or str(target.get('format', '')).casefold() != 'vst3':
+            continue
+        raw = str(target.get('binary_path') or '')
+        if raw and 'waveshell' in raw.casefold():
+            shells.setdefault(os.path.normcase(raw), raw)
+    return shells
+
+
+def waves_shell_repair_path(wrapper, catalog):
+    """Return the installed WaveShell path when the project's Waves product files exist.
+
+    A single-file WaveShell exposes its classes only through FL Studio's database.
+    When the product is installed but not yet indexed there, the saved macOS
+    WaveShell path is still wrong on Windows. Only the container path changes; the
+    saved class ID and state stay untouched.
+    """
+    if wrapper.format != 'VST3' or not isinstance(catalog, dict):
+        return None
+    shells = _installed_wave_shells(catalog)
+    if len(shells) != 1:
+        return None
+    destination = Path(next(iter(shells.values())))
+    if (not destination.is_absolute() or '\0' in str(destination)
+            or destination.suffix.casefold() != '.vst3' or not destination.is_file()):
+        return None
+    product = flp.waves_product(wrapper)
+    if not product:
+        return None
+    aliases = _waves_product_aliases(product['name'])
+    if not (aliases & waves_bundle_names()):
+        return None
+    destination_key = os.path.normcase(str(destination))
+    for target in catalog.get('plugins', []) or []:
+        if not isinstance(target, dict) or str(target.get('format', '')).casefold() != 'vst3':
+            continue
+        role = target.get('role')
+        if role not in ('Effects', 'Generators'):
+            continue
+        if os.path.normcase(str(Path(str(target.get('binary_path') or '')))) != destination_key:
+            continue
+        names = set()
+        for key in ('name', 'plugin_name', 'vst3_metadata_name'):
+            names |= _waves_product_aliases(target.get(key))
+        if names & aliases and role != wrapper.role:
+            return None
+    if os.path.normcase(str(wrapper.path)) == destination_key:
+        return None
+    return str(destination)
 
 
 def database_identity(plugin):
@@ -932,7 +1095,7 @@ def _metadata_vst3_target(identity, path, guid):
 def local_path(candidate):
     path = candidate.get('binary_path')
     fmt = str(candidate.get('format')).upper()
-    suffixes = {'VST3': ('.vst3',), 'VST2': ('.vst', '.dll', '.so'), 'CLAP': ('.clap',)}
+    suffixes = {'VST3': ('.vst3',), 'VST2': ('.vst', '.dll', '.so'), 'CLAP': ('.clap',), 'AU': ('.component',)}
     if (candidate.get('binary_exists') is not True
             or not isinstance(path, str) or not path.lower().endswith(suffixes.get(fmt, ())) or '\0' in path):
         return None
@@ -948,7 +1111,7 @@ def exact_target(wrapper, catalog):
         return None
     reference = PluginReference('', wrapper.offset, wrapper.path, '', wrapper.format, platform_for_path(wrapper.path))
     choices = [c for c in target_candidates(reference, catalog, wrapper)
-               if c['identity_match'] == EXACT[wrapper.format]]
+               if c['identity_match'] in (EXACT[wrapper.format], WAVES_REPAIR_IDENTITY)]
     return local_path(choices[0]) if len(choices) == 1 else None
 
 
@@ -971,13 +1134,521 @@ def _au_identity_is_recognized(wrapper, guid):
     return manufacturer == b'VST ' or guid.startswith('ABCDEF01-9182-FAEB-') or raw[:3] == b'VST'
 
 
+def au_available():
+    """Return whether the macOS arm64 Audio Unit target probe can run on this host."""
+    try:
+        import au_probe
+    except ImportError:
+        return sys.platform == 'darwin' and platform.machine().lower() == 'arm64'
+    try:
+        return bool(au_probe.capability())
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def readback_available():
+    """Return whether installed-plugin state readback can run on this host for any format."""
+    try:
+        import vst3_probe
+        if vst3_probe.capability():
+            return True
+    except (ImportError, AttributeError, OSError):
+        if sys.platform == 'win32' and sys.maxsize > 2 ** 32:
+            return True
+    try:
+        import clap_probe
+        if clap_probe.capability():
+            return True
+    except (ImportError, AttributeError, OSError):
+        pass
+    return False
+
+
+def allowed_conversion_targets(source_format):
+    source = str(source_format or '').upper()
+    targets = {'CLAP': ('VST3',), 'AU': ('VST3',), 'VST3': ('CLAP',)}.get(source, ())
+    if source == 'VST3' and au_available():
+        targets = (*targets, 'AU')
+    return targets
+
+
+def _normalize_version(value):
+    if not isinstance(value, str):
+        return None
+    text = re.sub(r'^(?:version|v)\s*', '', value.strip(), flags=re.IGNORECASE)
+    return text if re.fullmatch(r'\d+(?:\.\d+)*', text) else None
+
+
+def _basename_version(path):
+    stem = re.split(r'[/\\]', str(path or ''))[-1]
+    stem = re.sub(r'\.(?:vst3|clap|vst|dll|so|component|aaxplugin)$', '', stem, flags=re.IGNORECASE)
+    matches = re.findall(r'(?<![A-Za-z0-9.])(\d+(?:\.\d+)+)(?![0-9.])', stem)
+    return _normalize_version(matches[-1]) if matches else None
+
+
+def _saved_version_hint(wrapper):
+    try:
+        if wrapper.format == 'VST3':
+            product = flp.waves_product(wrapper)
+            if product:
+                return _normalize_version(product.get('version'))
+    except (AttributeError, KeyError, ValueError):
+        pass
+    return _basename_version(getattr(wrapper, 'path', ''))
+
+
+def _installed_version(item):
+    if not isinstance(item, dict):
+        return None
+    return _normalize_version(str(item.get('plugin_version') or '')) or _basename_version(item.get('binary_path'))
+
+
+def version_pair(saved, installed):
+    saved, installed = _normalize_version(saved), _normalize_version(installed)
+    diff = None
+    if saved and installed and normalized_name(saved.replace('.', '')) != normalized_name(installed.replace('.', '')):
+        diff = f'{saved} -> {installed}'
+    return {'installed_version': installed, 'version_diff': diff,
+            'version_source': {'saved': saved, 'installed': installed}}
+
+
+def _identity_ref(fmt, value):
+    return {'kind': IDENTITY_KINDS.get(str(fmt).upper(), str(fmt).lower()), 'value': value} if value else None
+
+
+def _au_binary_has_arm64(path):
+    try:
+        import probe_bundle
+        binary = probe_bundle.binary_for(Path(path), 'AU', 'macos')
+        return bool(binary and probe_bundle.check_arch(binary, 'arm64'))
+    except (ImportError, OSError, ValueError):
+        return False
+
+
+def _same_format_records(wrapper, candidates):
+    fmt = wrapper.format
+    if fmt not in EXACT:
+        return []
+    records = []
+    for candidate in candidates or []:
+        if not isinstance(candidate, dict) or str(candidate.get('format', '')).upper() != fmt:
+            continue
+        identity = candidate.get('identity_match')
+        if identity not in (EXACT[fmt], WAVES_REPAIR_IDENTITY):
+            continue
+        role = candidate.get('role')
+        if role in ('Effects', 'Generators') and role != wrapper.role:
+            continue
+        path = local_path(candidate)
+        if not path:
+            continue
+        records.append({
+            'format': fmt,
+            'binary_path': path,
+            'identifier': wrapper.identifier,
+            'name': str(candidate.get('name') or ''),
+            'vendor': str(candidate.get('vendor') or ''),
+            'role': wrapper.role,
+            'version': _installed_version(candidate),
+            'mode': None,
+            'option': None,
+            'target': None,
+            'verification': 'path_only',
+            'requires_readback': False,
+            'identity_evidence': ('WaveShell bundle and installed product files identify the product; only the container path changes.'
+                                  if identity == WAVES_REPAIR_IDENTITY else
+                                  'Wrapper and catalog identities match within the same plugin format.'),
+            'exact': True,
+        })
+    return records
+
+
+def _vst3_install_records(wrapper, catalog):
+    if wrapper.format not in ('CLAP', 'AU'):
+        return []
+    try:
+        matches = _vst3_target_matches(wrapper, catalog)
+    except (ValueError, OSError):
+        return []
+    records = []
+    for match in matches:
+        item = match['item']
+        path = local_path(item)
+        if not path:
+            continue
+        cid = catalog_guid(item)
+        mode = match['mode']
+        requires_readback = mode == 'installed_vst3'
+        option = {'mode': mode, 'binary_path': path, 'cid': cid, 'format': 'VST3'}
+        if mode == 'installed_vst3':
+            option['identity_source'] = 'vst3_moduleinfo' if match['metadata'] else 'fl_database_stub'
+        if match.get('can_embed_auto_tune'):
+            preset_transfer.auto_tune_state(wrapper)
+            option['can_embed_auto_tune'] = True
+        target = match.get('target')
+        if target is not None:
+            name = target.fields[54].decode('utf-8', 'replace')
+            vendor = target.fields.get(56, b'').decode('utf-8', 'replace')
+        else:
+            name = str(item.get('name') or item.get('plugin_name') or '')
+            vendor = str(item.get('vendor') or '')
+        if mode == 'installed_vst3':
+            evidence = ('VST3 moduleinfo class ID, product name, vendor and role match.'
+                        if match['metadata'] else
+                        'FL Studio database stub class ID, product name, vendor and role match.')
+        else:
+            evidence = 'Registered offline preset adapter for this exact plugin class.'
+        records.append({
+            'format': 'VST3',
+            'binary_path': path,
+            'identifier': cid,
+            'name': name,
+            'vendor': vendor,
+            'role': wrapper.role,
+            'version': _installed_version(item),
+            'mode': mode,
+            'option': option,
+            'target': target,
+            'verification': 'installed_plugin_readback' if requires_readback else 'offline_preset_adapter',
+            'requires_readback': requires_readback,
+            'identity_evidence': evidence,
+            'exact': False,
+        })
+    return records
+
+
+def _clap_install_records(wrapper, catalog):
+    if wrapper.format != 'VST3' or 'CLAP' not in allowed_conversion_targets(wrapper.format):
+        return []
+    source_name = wrapper.fields.get(54, b'').decode('utf-8', 'replace').strip()
+    source_vendor = wrapper.fields.get(56, b'').decode('utf-8', 'replace').strip()
+    if not source_name or 'shell' in normalized_name(source_name):
+        return []
+    records = []
+    for item in catalog.get('plugins', []):
+        if not isinstance(item, dict) or str(item.get('format', '')).upper() != 'CLAP':
+            continue
+        identifier = catalog_id(item)
+        if not identifier or item.get('role') != wrapper.role:
+            continue
+        path = local_path(item)
+        if not path:
+            continue
+        vendor = str(item.get('vendor') or '').strip()
+        if normalized_name(vendor) in ('', 'unknown'):
+            continue
+        names = _catalog_names(item)
+        if not any(_product_name_match(source_name, name, source_vendor or vendor) for name in names):
+            continue
+        if source_vendor and normalized_name(source_vendor) != normalized_name(vendor):
+            continue
+        name = names[0] if names else identifier
+        option = {'mode': 'installed_clap', 'binary_path': path, 'cid': identifier, 'format': 'CLAP'}
+        records.append({
+            'format': 'CLAP',
+            'binary_path': path,
+            'identifier': identifier,
+            'name': name,
+            'vendor': vendor,
+            'role': wrapper.role,
+            'version': _installed_version(item),
+            'mode': 'installed_clap',
+            'option': option,
+            'target': {'format': 'CLAP', 'identifier': identifier, 'name': name, 'vendor': vendor, 'role': wrapper.role},
+            'verification': 'installed_plugin_readback',
+            'requires_readback': True,
+            'identity_evidence': 'CLAP ID, product name, vendor and role match; state readback is verified at conversion time.',
+            'exact': False,
+        })
+    return records
+
+
+def _au_install_records(wrapper, catalog):
+    if wrapper.format != 'VST3' or not au_available():
+        return []
+    source_name = wrapper.fields.get(54, b'').decode('utf-8', 'replace').strip()
+    source_vendor = wrapper.fields.get(56, b'').decode('utf-8', 'replace').strip()
+    if not source_name or 'shell' in normalized_name(source_name):
+        return []
+    records = []
+    for item in catalog.get('plugins', []):
+        if not isinstance(item, dict) or str(item.get('format', '')).upper() != 'AU':
+            continue
+        identifier = catalog_id(item)
+        if not identifier:
+            continue
+        type_code = identifier.split(':')[0]
+        role = {'aumu': 'Generators', 'aufx': 'Effects', 'aumf': 'Effects'}.get(type_code)
+        if role != wrapper.role:
+            continue
+        path = local_path(item)
+        if not path or not _au_binary_has_arm64(path):
+            continue
+        names = _catalog_names(item)
+        if not any(_product_name_match(source_name, name, source_vendor) for name in names):
+            continue
+        name = names[0] if names else identifier
+        option = {'mode': 'installed_au', 'binary_path': path, 'cid': identifier, 'format': 'AU'}
+        records.append({
+            'format': 'AU',
+            'binary_path': path,
+            'identifier': identifier,
+            'name': name,
+            'vendor': str(item.get('vendor') or ''),
+            'role': wrapper.role,
+            'version': _installed_version(item),
+            'mode': 'installed_au',
+            'option': option,
+            'target': {'format': 'AU', 'identifier': identifier, 'name': name, 'role': wrapper.role, 'type': type_code},
+            'verification': 'installed_plugin_readback',
+            'requires_readback': True,
+            'identity_evidence': 'Audio Unit component identity, product name and role match; the ClassInfo round-trip is verified at conversion time.',
+            'exact': False,
+        })
+    return records
+
+
+def installation_records(wrapper, reference, catalog, candidates=None, preset=None):
+    """Collect verified installed targets for one saved wrapper (same format first)."""
+    if candidates is None:
+        candidates = target_candidates(reference, catalog, wrapper, preset)
+    records = _same_format_records(wrapper, candidates)
+    records += _vst3_install_records(wrapper, catalog)
+    records += _clap_install_records(wrapper, catalog)
+    records += _au_install_records(wrapper, catalog)
+    unique = {}
+    for record in records:
+        key = (record['format'], os.path.normcase(record['binary_path']), record['identifier'])
+        unique.setdefault(key, record)
+    return list(unique.values())
+
+
+@dataclass(frozen=True)
+class AutoDecision:
+    action: str
+    status: str
+    reason: str
+    operation: str | None = None
+    target_format: str | None = None
+    target_identity: dict | None = None
+    verification: str = 'none'
+    requires_readback: bool = False
+    option: dict | None = None
+    target: object | None = None
+    installed_formats: tuple = ()
+    installed_candidates: tuple = ()
+    identity_evidence: str = ''
+    saved_version_hint: str | None = None
+    installed_version: str | None = None
+    version_diff: str | None = None
+    version_source: dict | None = None
+    missing: bool = False
+
+
+def decision_dict(decision):
+    """Serialize an AutoDecision for the report sidecar, plan jobs and receipts."""
+    if decision is None:
+        return None
+    if isinstance(decision, dict):
+        return decision
+    return {
+        'action': decision.action,
+        'status': decision.status,
+        'reason': decision.reason,
+        'operation': decision.operation,
+        'target_format': decision.target_format,
+        'target_identity': decision.target_identity,
+        'verification': decision.verification,
+        'requires_readback': bool(decision.requires_readback),
+        'option': decision.option,
+        'installed_formats': list(decision.installed_formats),
+        'installed_candidates': [dict(item) for item in decision.installed_candidates],
+        'identity_evidence': decision.identity_evidence,
+        'saved_version_hint': decision.saved_version_hint,
+        'installed_version': decision.installed_version,
+        'version_diff': decision.version_diff,
+        'version_source': decision.version_source,
+        'missing': bool(decision.missing),
+    }
+
+
+def _decision_sidecar(decision):
+    return {
+        'auto': None,
+        'auto_decision': decision_dict(decision),
+        'identity_evidence': decision.identity_evidence,
+        'requires_readback': bool(decision.requires_readback),
+        'verification': decision.verification,
+        'installed_formats': list(decision.installed_formats),
+    }
+
+
+def resolve_action(wrapper, catalog, *, requested=None, candidates=None, preset=None, reference=None):
+    """Resolve one saved wrapper to a relink, already-linked, convert or blocked decision.
+
+    Shared by the report sidecar, the dry-run plan, the writer and the missing classifier.
+    Same-format exact identity is preferred only when that target is actually installed;
+    an explicit requested format restricts (and overrides) the automatic preference.
+    """
+    requested_format = None
+    if requested is not None and str(requested).strip().casefold() not in ('', 'auto'):
+        requested_format = str(requested).strip().upper()
+    source = str(wrapper.format or '').upper()
+    if reference is None:
+        reference = PluginReference('', getattr(wrapper, 'offset', 0), wrapper.path, '', source, platform_for_path(wrapper.path))
+    if candidates is None:
+        candidates = target_candidates(reference, catalog, wrapper, preset)
+    raw = [candidate for candidate in (candidates or []) if isinstance(candidate, dict)]
+    records = installation_records(wrapper, reference, catalog, raw, preset)
+    installed_formats = tuple(sorted({record['format'] for record in records}))
+    installed_candidates = tuple(
+        {'format': record['format'], 'binary_path': record['binary_path'], 'plugin_id': record['identifier']}
+        for record in records)
+    saved_hint = _saved_version_hint(wrapper)
+
+    def build(action, status, reason, record=None, *, operation=None, identity_evidence='', **extra):
+        if record is not None:
+            target_format = record['format']
+            target_identity = _identity_ref(record['format'], record['identifier'])
+            pair = version_pair(saved_hint, record['version'])
+            chosen_operation = operation or (None if record['exact'] else
+                                             f'{source.lower()}_to_{record["format"].lower()}')
+            verification = record['verification']
+            requires_readback = record['requires_readback']
+            option = record['option']
+            target = record['target']
+            evidence = identity_evidence or record['identity_evidence']
+        else:
+            target_format = extra.pop('target_format', None)
+            target_identity = extra.pop('target_identity', None)
+            pair = version_pair(saved_hint, None)
+            chosen_operation = operation
+            verification = extra.pop('verification', 'none')
+            requires_readback = extra.pop('requires_readback', False)
+            option = None
+            target = None
+            evidence = identity_evidence
+        missing = (not installed_formats) and status not in ('multiple_projects', 'target_format_not_selected')
+        return AutoDecision(
+            action=action, status=status, reason=reason, operation=chosen_operation,
+            target_format=target_format, target_identity=target_identity, verification=verification,
+            requires_readback=requires_readback, option=option, target=target,
+            installed_formats=installed_formats, installed_candidates=installed_candidates,
+            identity_evidence=evidence, saved_version_hint=saved_hint, missing=missing,
+            installed_version=pair['installed_version'], version_diff=pair['version_diff'],
+            version_source=pair['version_source'], **extra)
+
+    def same_format_decision(same_records):
+        if len(same_records) > 1:
+            return build('blocked', 'ambiguous_target', 'Multiple installed same-format copies match this identity.',
+                         identity_evidence='More than one installed copy has the same identity.')
+        record = same_records[0]
+        fields = getattr(wrapper, 'fields', {}) or {}
+        if source == 'AU' and 55 not in fields:
+            return build('already_linked', 'already_linked',
+                         'Audio Unit identity already addresses the installed component; no path is stored.', record)
+        if os.path.normcase(str(record['binary_path'])) == os.path.normcase(str(wrapper.path)):
+            return build('already_linked', 'already_linked', 'Plugin identity and path already match.', record)
+        reason = 'The plugin ID matches and the local path differs. Host validation is pending.'
+        if source == 'VST3' and record['identity_evidence'].startswith('WaveShell'):
+            saved_shell = re.split(r'[/\\]', str(wrapper.path))[-1]
+            installed_shell = re.split(r'[/\\]', str(record['binary_path']))[-1]
+            reason = (f'The class ID matches {installed_shell}, not the saved {saved_shell}. '
+                      'Only the WaveShell path changes. Host validation is pending.')
+        return build('relink', 'relink_available', reason, record, operation='relink_path')
+
+    same_records = [record for record in records if record['exact']]
+    cross_records = [record for record in records if not record['exact']]
+
+    def preset_export_decision(requested_target):
+        if (requested_target != 'VST3' or source != 'CLAP'
+                or wrapper.identifier != 'com.FabFilter.preset-discovery.Saturn.2'):
+            return None
+        expected = str(UUID(saturn_preset.SATURN_CID.decode())).upper()
+        if not any(isinstance(item, dict) and catalog_guid(item) == expected
+                   for item in catalog.get('plugins', [])):
+            return None
+        if raw and all(candidate.get('binary_exists') is False for candidate in raw):
+            return build('blocked', 'target_binary_missing',
+                         'The matching target entries are marked as missing from their indexed paths.')
+        return build('blocked', 'preset_export_available',
+                     'The preset is exportable. A matching local VST3 is required for conversion.',
+                     target_format='VST3', verification='none')
+
+    if requested_format is not None:
+        if requested_format not in ('VST3', 'VST2', 'CLAP', 'AU'):
+            return build('blocked', 'requested_format_unavailable', f'Unsupported target format: {requested_format}.',
+                         identity_evidence='The requested target format is not supported.')
+        if requested_format == source:
+            if same_records:
+                return same_format_decision(same_records)
+            reason = f'No verified installed {requested_format} copy of this plugin was found.'
+            if not raw:
+                return build('blocked', 'no_name_match', reason,
+                             identity_evidence='No product-name candidate was found in the target catalog.')
+            if all(candidate.get('binary_exists') is False for candidate in raw):
+                return build('blocked', 'target_binary_missing',
+                             'The matching target entries are marked as missing from their indexed paths.')
+            return build('blocked', 'blocked_unverified_identity', reason,
+                         identity_evidence='A structured wrapper and matching plugin ID are required to relink.')
+        if requested_format not in allowed_conversion_targets(source):
+            return build('blocked', 'requested_format_unavailable', f'{source} to {requested_format} is not offered.',
+                         identity_evidence='No supported port exists from this source format to the requested format.')
+        matches = [record for record in cross_records if record['format'] == requested_format]
+        if not matches:
+            fallback = preset_export_decision(requested_format)
+            if fallback is not None:
+                return fallback
+            reason = f'No verified installed {requested_format} copy of this plugin was found.'
+            return build('blocked', 'blocked_unverified_identity', reason,
+                         identity_evidence='No verified cross-format candidate matches the requested format.')
+        if len(matches) > 1:
+            return build('blocked', 'ambiguous_target', f'Multiple installed {requested_format} candidates.',
+                         identity_evidence='More than one installed candidate matches the requested format.')
+        record = matches[0]
+        status = 'state_test_required' if record['requires_readback'] else 'conversion_available'
+        return build('convert', status, f'Use convert to transfer the source preset to {record["format"]}.', record)
+
+    # Automatic policy: same-format exact identity first, then one verified other-format target.
+    if same_records:
+        return same_format_decision(same_records)
+    convert_targets = allowed_conversion_targets(source)
+    cross_records = [record for record in cross_records if record['format'] in convert_targets]
+    if not cross_records:
+        fallback = preset_export_decision('VST3')
+        if fallback is not None:
+            return fallback
+        if not raw:
+            return build('blocked', 'no_name_match', 'No matching class ID or product-name candidate was found.',
+                         identity_evidence='No product-name candidate was found in the target catalog.')
+        if all(candidate.get('binary_exists') is False for candidate in raw):
+            return build('blocked', 'target_binary_missing',
+                         'The matching target entries are marked as missing from their indexed paths.')
+        if source not in ('CLAP', 'AU', 'VST3'):
+            return build('blocked', 'blocked_unverified_identity',
+                         f'{source} remains a same-format source only; conversion from this format is not offered.',
+                         identity_evidence='No supported port exists from this source format.')
+        return build('blocked', 'blocked_unverified_identity',
+                     'A verified same-format identity or one verified installed target is required to change this instance.',
+                     identity_evidence='Only product display-name matches exist; unique IDs were not verified.')
+    if len(cross_records) > 1:
+        formats = sorted({record['format'] for record in cross_records})
+        reason = (f'Multiple installed {formats[0]} candidates.' if len(formats) == 1
+                  else 'Multiple installed formats: ' + ', '.join(formats))
+        return build('blocked', 'ambiguous_target', reason,
+                     identity_evidence='More than one verified installed target exists; no automatic format preference is applied.')
+    record = cross_records[0]
+    status = 'state_test_required' if record['requires_readback'] else 'conversion_available'
+    return build('convert', status, f'Auto-selected the only verified installed format: {record["format"]}.', record)
+
+
 def format_option(wrapper, catalog):
     option, _ = _resolve_format_option(wrapper, catalog)
     return option
 
 
-def _resolve_format_option(wrapper, catalog):
-    """Find one verified installed destination without loading native code."""
+def _vst3_target_matches(wrapper, catalog):
+    """All verified installed VST3 destinations for a CLAP or AU source, without loading native code."""
     if wrapper.version != 12 or wrapper.format not in ('CLAP', 'AU'):
         raise ValueError('Expected a supported version 12 CLAP or Audio Unit instance')
     data = preset_transfer.processor_data(wrapper)
@@ -1000,11 +1671,8 @@ def _resolve_format_option(wrapper, catalog):
                 continue
             if item.get('vst3_identity_conflict') or (item.get('role') and item['role'] != wrapper.role):
                 continue
-            matches.append(item)
-        if len(matches) != 1:
-            raise ValueError('Multiple matching VST3 installations' if matches else 'No matching installed VST3 class')
-        item = matches[0]
-        return {'mode': mode, 'binary_path': item['binary_path'], 'cid': expected, 'format': 'VST3'}, None
+            matches.append({'item': item, 'target': None, 'metadata': None, 'mode': mode, 'can_embed_auto_tune': False})
+        return matches
 
     if set(wrapper.fields) - {1, 2, 30, 31, 32, 50, 51, 52, 53, 54, 55, 56, 57, 58}:
         raise ValueError('Unknown wrapper fields prevent conversion')
@@ -1015,7 +1683,7 @@ def _resolve_format_option(wrapper, catalog):
     if wrapper.format == 'CLAP' and normalized_name(source_vendor) in ('', 'unknown'):
         raise ValueError('CLAP conversion requires a verified source vendor')
 
-    candidates = []
+    matches = []
     for item in catalog.get('plugins', []):
         if not isinstance(item, dict) or item.get('vst3_identity_conflict'):
             continue
@@ -1055,31 +1723,93 @@ def _resolve_format_option(wrapper, catalog):
             continue
         if normalized_name(target_vendor) in ('', 'unknown'):
             continue
-        candidates.append((item, target, metadata))
-    if len(candidates) != 1:
-        raise ValueError('Multiple matching VST3 installations' if candidates else 'No verified matching installed VST3 class')
-    item, target, metadata = candidates[0]
-    option = {'mode': mode, 'binary_path': item['binary_path'], 'cid': catalog_guid(item), 'format': 'VST3',
-              'identity_source': 'vst3_moduleinfo' if metadata else 'fl_database_stub'}
-    if wrapper.format == 'AU' and option['cid'] == preset_transfer.AUTO_TUNE_CID:
+        can_embed = wrapper.format == 'AU' and guid == preset_transfer.AUTO_TUNE_CID
+        if can_embed:
+            preset_transfer.auto_tune_state(wrapper)
+        matches.append({'item': item, 'target': target, 'metadata': metadata, 'mode': mode,
+                        'can_embed_auto_tune': bool(can_embed)})
+    return matches
+
+
+def _resolve_format_option(wrapper, catalog):
+    """Find one verified installed destination without loading native code."""
+    matches = _vst3_target_matches(wrapper, catalog)
+    if len(matches) != 1:
+        adapter = (wrapper.format == 'CLAP' and wrapper.identifier in (
+            'com.FabFilter.preset-discovery.Saturn.2', 'com.FabFilter.Pro-Q.4'))
+        if matches:
+            raise ValueError('Multiple matching VST3 installations')
+        raise ValueError('No matching installed VST3 class' if adapter else 'No verified matching installed VST3 class')
+    match = matches[0]
+    item = match['item']
+    option = {'mode': match['mode'], 'binary_path': item['binary_path'], 'cid': catalog_guid(item), 'format': 'VST3'}
+    if match['mode'] == 'installed_vst3':
+        option['identity_source'] = 'vst3_moduleinfo' if match['metadata'] else 'fl_database_stub'
+    if match['can_embed_auto_tune']:
         preset_transfer.auto_tune_state(wrapper)
         option['can_embed_auto_tune'] = True
-    return option, target
+    return option, match['target']
 
 
-def convert_instance(wrapper, option, catalog, allow_native, embed_auto_tune):
+def option_key(option):
+    """Stable identity of a reviewed conversion option (ignores informational extras)."""
+    if not isinstance(option, dict):
+        return None
+    binary = option.get('binary_path')
+    if isinstance(binary, str) and binary:
+        try:
+            binary = os.path.normcase(os.path.realpath(binary))
+        except (OSError, ValueError):
+            binary = os.path.normcase(os.path.abspath(binary))
+    return (str(option.get('mode') or ''), binary,
+            str(option.get('format') or '').upper(),
+            str(option.get('cid') or '').replace('-', '').upper())
+
+
+def _reviewed_entry(reviewed, event_index):
+    """Return (option, requested_format) for a reviewed entry (bare option or wrapped dict)."""
+    if not isinstance(reviewed, dict):
+        return None, None
+    entry = reviewed.get(event_index)
+    if isinstance(entry, dict) and isinstance(entry.get('option'), dict):
+        requested = str(entry.get('target_format') or '').strip().upper() or None
+        return entry['option'], requested
+    if isinstance(entry, dict):
+        return entry, None
+    return None, None
+
+
+def convert_instance(wrapper, option, catalog, allow_native, embed_auto_tune, *, target=None):
     path = option['binary_path']
-    if option['mode'] == 'installed_vst3':
+    mode = option.get('mode')
+    if mode == 'installed_vst3':
         embed = embed_auto_tune and option.get('can_embed_auto_tune')
         if not allow_native and not embed:
             raise ValueError('Requires permission to test the installed VST3 with --try-installed')
-        current, target = _resolve_format_option(wrapper, catalog)
-        if current != option or not target:
-            raise ValueError('The local VST3 identity changed')
+        if target is None:
+            current, target = _resolve_format_option(wrapper, catalog)
+            if option_key(current) != option_key(option) or not target:
+                raise ValueError('The local VST3 identity changed')
         if embed:
             return preset_transfer.embed_auto_tune(wrapper, target, path)
         return preset_transfer.transfer(wrapper, target, path)
-    adapter = saturn_preset.vst3_wrapper_fields if option['mode'] == 'saturn_2' else preset_transfer.pro_q_fields
+    if mode == 'installed_clap':
+        if not allow_native:
+            raise ValueError('Requires permission to test the installed CLAP with --try-installed')
+        if not isinstance(target, dict):
+            raise ValueError('The local CLAP identity changed')
+        import clap_transfer
+        return clap_transfer.transfer_vst3_to_clap(wrapper, target, path)
+    if mode == 'installed_au':
+        if not allow_native:
+            raise ValueError('Requires permission to test the installed AU with --try-installed')
+        if not isinstance(target, dict):
+            raise ValueError('The local AU identity changed')
+        import au_transfer
+        return au_transfer.transfer_vst3_to_au(wrapper, target, path)
+    if mode not in ('saturn_2', 'pro_q_4'):
+        raise ValueError('Unsupported conversion mode')
+    adapter = saturn_preset.vst3_wrapper_fields if mode == 'saturn_2' else preset_transfer.pro_q_fields
     fields = adapter(wrapper, path)
     comp, cont, count = vst3_preset._sections(fields[53])
     data = preset_transfer.processor_data(wrapper)
@@ -1174,27 +1904,159 @@ def checked_template(path, catalog):
     return wrapper, destination
 
 
-def relink_project(source: Path, targets: Path | dict, output: Path, *, expected_flp=None,
+WRAPPER_HOST_FIELDS = {1, 2, 30, 31, 32}
+WRAPPER_FORMAT_FIELDS = {
+    'VST3': {50, 52, 53, 54, 55, 56},
+    'VST2': {50, 51, 53, 54, 55, 56},
+    'CLAP': {50, 53, 54, 55, 56, 58},
+    'AU': {50, 51, 52, 53, 54, 55, 56},
+}
+WRAPPER_REQUIRED_FIELDS = {
+    'VST3': {50, 52, 53, 54, 55, 56},
+    'VST2': {50, 51, 53, 54, 55, 56},
+    'CLAP': {50, 53, 54, 55, 56, 58},
+    'AU': {50, 52, 53, 54},
+}
+WRAPPER_OPTIONAL_FIELDS = {'VST3': set(), 'VST2': set(), 'CLAP': set(), 'AU': {51, 55, 56}}
+KNOWN_WRAPPER_FIELDS = WRAPPER_HOST_FIELDS | set().union(*WRAPPER_FORMAT_FIELDS.values())
+
+
+def opaque_wrapper_fields(wrapper):
+    """Unknown saved fields that a conversion must carry through unchanged."""
+    return frozenset(key for key in (getattr(wrapper, 'fields', {}) or {}) if key not in KNOWN_WRAPPER_FIELDS)
+
+
+def output_suffix(target_formats, *, relink=False, templates=False):
+    """Return the copy-name suffix for the applied conversion target formats."""
+    formats = sorted({str(value).upper() for value in (target_formats or ()) if value})
+    if formats:
+        return f' - {formats[0]}' if len(formats) == 1 else ' - converted'
+    if templates:
+        return ' - replacements'
+    if relink:
+        return ' - relinked'
+    return ''
+
+
+def display_name(wrapper):
+    """User-facing product name for a saved wrapper."""
+    try:
+        product = flp.waves_product(wrapper)
+        if product:
+            return product['name']
+    except (AttributeError, KeyError, ValueError):
+        pass
+    if wrapper.format == 'AU':
+        return wrapper.fields[54].decode('utf-8', 'replace')
+    return re.split(r'[/\\]', wrapper.path)[-1].rsplit('.', 1)[0]
+
+
+def receipt_missing(instances):
+    """Group non-changed instances into missing (not installed anywhere) and not_converted."""
+    groups = {}
+    for instance in instances or []:
+        if not isinstance(instance, dict):
+            continue
+        outcome = instance.get('outcome')
+        if outcome in ('changed', 'already_linked'):
+            continue
+        installed = list(instance.get('installed_formats') or [])
+        if outcome == 'unresolved':
+            category = 'missing' if not installed else 'not_converted'
+        else:
+            category = 'not_converted'
+        key = (str(instance.get('source_plugin') or 'Unknown plugin'), str(instance.get('source_format') or ''), category)
+        group = groups.setdefault(key, {
+            'name': key[0], 'source_format': key[1], 'category': category,
+            'reason': str(instance.get('reason') or ''), 'count': 0, 'formats': [],
+            'event_indices': [], 'source_paths': [],
+        })
+        group['count'] += 1
+        group['reason'] = group['reason'] or str(instance.get('reason') or '')
+        group['formats'] = sorted(set(group['formats']) | set(installed))
+        index = instance.get('event_index')
+        if isinstance(index, int) and index not in group['event_indices']:
+            group['event_indices'].append(index)
+        path = instance.get('source_path')
+        if path and path not in group['source_paths']:
+            group['source_paths'].append(path)
+    ordered = sorted(groups.values(), key=lambda item: (0 if item['category'] == 'missing' else 1,
+                                                       -item['count'], str(item['name']).casefold(),
+                                                       item['source_format']))
+    count = sum(item['count'] for item in ordered if item['category'] == 'missing')
+    return ordered, count
+
+
+def _available_copy_path(source: Path, suffix: str) -> Path:
+    first = source.with_name(source.stem + suffix + source.suffix)
+    result = first
+    number = 1
+    while result.exists() or result.is_symlink():
+        number += 1
+        result = first.with_name(f'{first.stem} ({number}){source.suffix}')
+    return result
+
+
+def _validate_replacement(record, fields, *, format, identifier, role, path=None, template=False, opaque=frozenset()):
+    if record.version != 12 or record.fields != fields:
+        raise ValueError('Failed to verify the replacement wrapper')
+    if record.format != format or record.identifier != identifier or record.role != role:
+        raise ValueError('The replacement wrapper no longer matches the reviewed target')
+    required = WRAPPER_REQUIRED_FIELDS.get(format)
+    if required is None:
+        raise ValueError('Unsupported wrapper format')
+    optional = WRAPPER_OPTIONAL_FIELDS.get(format, set())
+    present = set(record.fields)
+    if not required <= present:
+        missing = ', '.join(str(key) for key in sorted(required - present))
+        raise ValueError(f'The replacement wrapper is missing required fields: {missing}')
+    if present - required - optional - WRAPPER_HOST_FIELDS - set(opaque):
+        raise ValueError('Unknown wrapper fields prevent safe replacement')
+    if record.fields[50][4:] != bytes(12):
+        raise ValueError('Unexpected wrapper flags in the replacement')
+    if format == 'AU':
+        if 51 in record.fields and record.fields[51] != bytes(4):
+            raise ValueError('Unexpected Audio Unit wrapper flags')
+        flp.au_state(record.fields[53])
+    elif format == 'CLAP':
+        if not record.fields[53].startswith(bytes(4)):
+            raise ValueError('Unsupported FL CLAP state header')
+    elif format == 'VST3':
+        vst3_preset._sections(record.fields[53])
+    elif format == 'VST2':
+        if not record.fields.get(53) and not template:
+            raise ValueError('Missing VST2 saved state')
+    if path is not None and os.path.normcase(record.path) != os.path.normcase(path):
+        raise ValueError('The replacement path no longer matches the reviewed target')
+
+
+def relink_project(source: Path, targets: Path | dict, output: Path | None, *, expected_flp=None,
                    convert_saturn=False, templates=None, confirmed_paths=None, template_hashes=None,
                    convert=False, try_installed=False, reviewed=None, embed_auto_tune=False,
-                   repair_paths=True, repair_only_with_conversion=False, relink_events=None):
+                   repair_paths=True, repair_only_with_conversion=False, relink_events=None,
+                   target_format='auto', output_auto=False):
     from package_copy import write_project_copy
 
     templates = templates or {}
     confirmed_paths = confirmed_paths or {}
     if confirmed_paths.keys() & templates.keys():
         raise ValueError('Choose either a path or a replacement per instance')
+    if output is None and not output_auto:
+        raise ValueError('Choose an output path for the new copy.')
     protected = [source, *templates.values()]
     if isinstance(targets, dict):
         catalog = targets
     else:
         if try_installed:
-            raise ValueError('Use a fresh local scan for installed VST3 testing. Omit --targets.')
+            raise ValueError('Use a fresh local scan for installed plugin testing. Omit --targets.')
         protected.append(targets)
         catalog = json.loads(targets.read_text(encoding='utf-8-sig'))
-    reject_output_aliases(output, protected)
+    if output is not None:
+        reject_output_aliases(output, protected)
     if not isinstance(catalog, dict) or not isinstance(catalog.get('plugins'), list):
         raise ValueError('Expected a catalog with a plugins array')
+    requested_default = ('auto' if str(target_format or 'auto').casefold() in ('', 'auto')
+                         else str(target_format).upper())
     entry, data = single_project(source)
     if expected_flp and sha256(data).hexdigest() != expected_flp:
         raise ValueError('The project changed during review. Please start again.')
@@ -1203,29 +2065,37 @@ def relink_project(source: Path, targets: Path | dict, output: Path, *, expected
     changes = {}
     edits = []
     replacements = {}
+    expectations = {}
+    instances = []
+    converted_formats = set()
+    relink_applied = False
     saturn_count = 0
     format_changes = 0
     skipped = []
     for wrapper in flp.wrappers(stream):
-        if (convert and wrapper.version == 12 and wrapper.format in ('CLAP', 'AU')
-                and (reviewed is None or wrapper.event_index in reviewed)
-                and wrapper.event_index not in templates and wrapper.event_index not in confirmed_paths):
-            try:
-                option = format_option(wrapper, catalog)
-                if reviewed is not None and option != reviewed.get(wrapper.event_index):
-                    raise ValueError('Conversion was not selected or the destination changed')
-                fields, proof = convert_instance(wrapper, option, catalog, try_installed, embed_auto_tune)
-            except (ValueError, OSError) as error:
-                skipped.append({'event_index': wrapper.event_index, 'reason': str(error),
-                                'name': wrapper.fields[54].decode('utf-8', 'replace'), 'format': wrapper.format})
-                continue
-            replacements[wrapper.event_index] = fields
-            format_changes += 1
-            edits.append({'event_index': wrapper.event_index, 'from': wrapper.path, 'to': option['binary_path'],
-                          'operation': wrapper.format.lower() + '_to_vst3',
-                          'original_settings_transferred': proof['verification'] != 'embedded_only',
-                          'automation': 'unchanged, mapping unverified', **proof})
-            continue
+        name = display_name(wrapper)
+        reference = PluginReference(entry, wrapper.offset, wrapper.path, name, wrapper.format,
+                                    platform_for_path(wrapper.path))
+        decision = resolve_action(wrapper, catalog, requested=requested_default, reference=reference)
+        instance = {
+            'event_index': wrapper.event_index,
+            'project_entry': entry,
+            'source_plugin': name,
+            'source_format': wrapper.format,
+            'source_path': wrapper.path,
+            'outcome': 'unresolved',
+            'operation': decision.operation,
+            'reason': decision.reason,
+            'target_format': decision.target_format,
+            'installed_formats': list(decision.installed_formats),
+            'installed_candidates': [dict(item) for item in decision.installed_candidates],
+            'saved_version_hint': decision.saved_version_hint,
+            'installed_version': decision.installed_version,
+            'version_diff': decision.version_diff,
+            'version_source': decision.version_source,
+        }
+        instances.append(instance)
+        wrapper_name = wrapper.fields[54].decode('utf-8', 'replace')
         if wrapper.event_index in templates:
             if wrapper.version != 12:
                 raise ValueError('A database stub cannot be used as a project instance')
@@ -1242,70 +2112,181 @@ def relink_project(source: Path, targets: Path | dict, output: Path, *, expected
             fields.update((k, v) for k, v in donor.fields.items() if k in plugin_keys)
             fields[55] = destination.encode('utf-8')
             replacements[wrapper.event_index] = fields
+            expectations[wrapper.event_index] = {'format': donor.format, 'identifier': donor.identifier,
+                                                 'role': donor.role, 'path': destination, 'template': True,
+                                                 'opaque': opaque_wrapper_fields(wrapper)}
             format_changes += int(wrapper.format != donor.format)
+            if donor.format != wrapper.format:
+                converted_formats.add(donor.format)
             edits.append({'event_index': wrapper.event_index, 'from': wrapper.path, 'to': destination,
                           'operation': 'replace_with_template', 'original_settings_transferred': False,
                           'replacement_state_sha256': sha256(fields[53]).hexdigest(),
+                          'target_format': donor.format,
                           'automation': 'Review every link to the replaced instance in FL Studio.'})
+            instance.update(outcome='changed', operation='replace_with_template', target_format=donor.format,
+                            reason='Replaced with the chosen donor settings.',
+                            before={'path': wrapper.path, 'format': wrapper.format},
+                            after={'path': destination, 'format': donor.format, 'plugin_id': donor.identifier})
             continue
+        if convert and wrapper.event_index not in confirmed_paths:
+            if reviewed is None or wrapper.event_index in reviewed:
+                entry_option, entry_format = ((None, None) if reviewed is None
+                                              else _reviewed_entry(reviewed, wrapper.event_index))
+                requested = entry_format or requested_default
+                chosen = resolve_action(wrapper, catalog, requested=requested, reference=reference)
+                if reviewed is not None and (entry_option is None or chosen.action != 'convert'
+                                             or option_key(chosen.option) != option_key(entry_option)):
+                    failure = 'Conversion was not selected or the destination changed'
+                    skipped.append({'event_index': wrapper.event_index, 'reason': failure,
+                                    'name': wrapper_name, 'format': wrapper.format})
+                    instance.update(outcome='skipped', reason=failure)
+                    continue
+                if chosen.action == 'convert':
+                    try:
+                        fields, proof = convert_instance(wrapper, chosen.option, catalog, try_installed,
+                                                         embed_auto_tune, target=chosen.target)
+                    except (ValueError, OSError) as error:
+                        skipped.append({'event_index': wrapper.event_index, 'reason': str(error),
+                                        'name': wrapper_name, 'format': wrapper.format})
+                        instance.update(outcome='skipped', reason=str(error))
+                        continue
+                    replacements[wrapper.event_index] = fields
+                    target_format_value = str(chosen.option['format']).upper()
+                    expectations[wrapper.event_index] = {
+                        'format': target_format_value,
+                        'identifier': chosen.target_identity['value'] if chosen.target_identity else None,
+                        'role': wrapper.role,
+                        'path': chosen.option['binary_path'] if target_format_value != 'AU' else None,
+                        'template': False,
+                        'opaque': opaque_wrapper_fields(wrapper),
+                    }
+                    format_changes += 1
+                    converted_formats.add(target_format_value)
+                    sidecar = _decision_sidecar(chosen)
+                    sidecar['auto'] = requested_default == 'auto' and entry_format is None
+                    edits.append({'event_index': wrapper.event_index, 'from': wrapper.path,
+                                  'to': chosen.option['binary_path'],
+                                  'operation': chosen.operation or f'{wrapper.format.lower()}_to_{target_format_value.lower()}',
+                                  'original_settings_transferred': proof['verification'] != 'embedded_only',
+                                  'automation': 'unchanged, mapping unverified', **proof,
+                                  'target_format': target_format_value,
+                                  'target_identity': chosen.target_identity,
+                                  'decision': sidecar})
+                    instance.update(outcome='changed', operation=chosen.operation,
+                                    target_format=target_format_value, reason=chosen.reason,
+                                    before={'path': wrapper.path, 'format': wrapper.format,
+                                            'state_sha256': wrapper.metadata()['state_field_sha256']},
+                                    after={'path': chosen.option['binary_path'], 'format': target_format_value,
+                                           'plugin_id': chosen.target_identity['value'] if chosen.target_identity else None})
+                    continue
+                if reviewed is None:
+                    if decision.action == 'blocked' and wrapper.version == 12 and wrapper.format in ('CLAP', 'AU'):
+                        skipped.append({'event_index': wrapper.event_index, 'reason': decision.reason,
+                                        'name': wrapper_name, 'format': wrapper.format})
+                    pass  # Not a conversion: fall through to the path repair branch.
         if convert_saturn and wrapper.version == 12 and wrapper.identifier == 'com.FabFilter.preset-discovery.Saturn.2':
             _, info = saturn_preset.export_vst3(wrapper)
-            reference = PluginReference(entry, wrapper.offset, wrapper.path, '', 'CLAP', platform_for_path(wrapper.path))
-            matches = [c for c in target_candidates(reference, catalog, wrapper, info) if c['format'].upper() == 'VST3']
+            saturn_reference = PluginReference(entry, wrapper.offset, wrapper.path, '', 'CLAP', platform_for_path(wrapper.path))
+            matches = [c for c in target_candidates(saturn_reference, catalog, wrapper, info) if c['format'].upper() == 'VST3']
             if len(matches) != 1 or matches[0]['identity_match'] != 'mapped_preset_class':
                 raise ValueError('Saturn conversion requires one matching VST3 class in the catalog')
             destination = local_path(matches[0])
             if not destination:
                 raise ValueError('The matching Saturn 2 VST3 is unavailable on this computer')
             replacements[wrapper.event_index] = saturn_preset.vst3_wrapper_fields(wrapper, destination)
+            expectations[wrapper.event_index] = {'format': 'VST3', 'identifier': str(UUID(info['vst3_cid'])).upper(),
+                                                 'role': wrapper.role, 'path': destination, 'template': False,
+                                                 'opaque': opaque_wrapper_fields(wrapper)}
             saturn_count += 1
             format_changes += 1
+            converted_formats.add('VST3')
             edits.append({'event_index': wrapper.event_index, 'from': wrapper.path, 'to': destination,
                           'operation': 'experimental_saturn_clap_to_vst3', 'parameter_sha256': info['parameter_sha256'],
-                          'target_cid': info['vst3_cid'], 'automation': 'unchanged, mapping unverified'})
+                          'target_cid': info['vst3_cid'], 'target_format': 'VST3',
+                          'automation': 'unchanged, mapping unverified'})
+            instance.update(outcome='changed', operation='experimental_saturn_clap_to_vst3', target_format='VST3',
+                            reason='Experimental Saturn 2 CLAP to VST3 conversion.',
+                            before={'path': wrapper.path, 'format': wrapper.format},
+                            after={'path': destination, 'format': 'VST3', 'plugin_id': info['vst3_cid']})
+            continue
+        if wrapper.event_index in replacements:
             continue
         if not repair_paths:
+            if decision.action == 'already_linked':
+                instance.update(outcome='already_linked')
+            elif decision.action == 'relink':
+                instance.update(outcome='skipped', reason='Path repair was not requested.')
             continue
         if relink_events is not None and wrapper.event_index not in relink_events:
+            if decision.action == 'already_linked':
+                instance.update(outcome='already_linked')
+            elif decision.action == 'relink':
+                instance.update(outcome='skipped', reason='Path repair was not selected.')
             continue
         if wrapper.event_index in confirmed_paths:
             destination = filename_candidate(wrapper, catalog)
             if not destination or destination != confirmed_paths[wrapper.event_index]:
                 raise ValueError('The reviewed filename match is no longer unique or available')
+        elif decision.action == 'relink':
+            destination = decision.installed_candidates[0]['binary_path'] if decision.installed_candidates else None
         else:
-            destination = exact_target(wrapper, catalog)
-        if not destination or destination == wrapper.path:
-            continue
-        changes[wrapper.event_index] = destination
-        edits.append({'event_index': wrapper.event_index, 'from': wrapper.path, 'to': destination,
-                      'plugin_id': wrapper.identifier, 'format': wrapper.format,
-                      'identity_verified': wrapper.event_index not in confirmed_paths,
-                      'state_sha256': wrapper.metadata()['state_field_sha256']})
+            destination = None
+        if destination and destination != wrapper.path:
+            changes[wrapper.event_index] = destination
+            relink_applied = True
+            edits.append({'event_index': wrapper.event_index, 'from': wrapper.path, 'to': destination,
+                          'plugin_id': wrapper.identifier, 'format': wrapper.format,
+                          'identity_verified': wrapper.event_index not in confirmed_paths,
+                          'target_format': wrapper.format, 'operation': 'relink_path',
+                          'decision': _decision_sidecar(decision),
+                          'state_sha256': wrapper.metadata()['state_field_sha256']})
+            instance.update(outcome='changed', operation='relink_path', target_format=wrapper.format,
+                            reason=(decision.reason if decision.action == 'relink' else 'Reviewed filename match.'),
+                            before={'path': wrapper.path}, after={'path': destination})
+        elif decision.action == 'already_linked':
+            instance.update(outcome='already_linked')
+        elif decision.action == 'relink':
+            instance.update(outcome='skipped', reason='The installed path is already selected.')
+        elif decision.action == 'convert':
+            instance.update(outcome='skipped', reason='Conversion was not requested.')
+        else:
+            instance.update(outcome='unresolved', reason=decision.reason)
     if confirmed_paths.keys() - changes.keys():
         raise ValueError('Unrecognized or conflicting path selection')
     if templates.keys() - replacements.keys():
         raise ValueError('Replacement event is not a recognized plugin instance')
     if convert_saturn and not saturn_count:
         raise ValueError('No supported Saturn 2 CLAP instance to convert')
-    if not replacements and convert and (not changes or repair_only_with_conversion):
-        return {'operation': 'convert', 'changes': [], 'skipped': skipped, 'format_changes': 0, 'copy': None}
+    missing_groups, missing_count = receipt_missing(instances)
     if not changes and not replacements:
+        if convert:
+            return {'operation': 'convert', 'changes': [], 'skipped': skipped, 'format_changes': 0, 'copy': None,
+                    'host_validation': 'not_run', 'instances': instances, 'missing': missing_groups,
+                    'missing_count': missing_count, 'output': None, 'suffix': ''}
         raise ValueError('No new paths with unique matching plugin IDs and locally present targets')
+    suffix = output_suffix(converted_formats, relink=relink_applied, templates=bool(templates))
+    if output is None:
+        output = _available_copy_path(source, suffix)
+        reject_output_aliases(output, protected)
     chunk = next(c for c in chunks if c.tag == 'FLdt')
     body = flp.render_stream(stream, changes)
     if replacements:
         before = list(flp.events(body))
         payloads = {i: struct.pack('<I', 12) + b''.join(struct.pack('<IQ', key, len(value)) + value
-                    for key, value in fields.items()) for i, fields in replacements.items()}
+                    for key, value in sorted(fields.items())) for i, fields in replacements.items()}
         body = b''.join(event.render(payloads.get(i)) for i, event in enumerate(before))
         after = list(flp.events(body))
         if len(before) != len(after):
             raise ValueError('Replacement changed the event count')
         for i, event in enumerate(after):
             if i in replacements:
+                if event.tag != 213:
+                    raise ValueError('Replacement changed the wrapper event tag')
                 record = flp.parse_wrapper(after, i)
-                if record.fields != replacements[i] or (i not in templates and record.format != 'VST3'):
+                expectation = expectations.get(i)
+                if expectation is None:
                     raise ValueError('Failed to verify the replacement wrapper')
+                _validate_replacement(record, replacements[i], **expectation)
             elif event.render() != before[i].render():
                 raise ValueError('Replacement changed an unrelated event')
     start = chunk.payload_offset
@@ -1315,7 +2296,9 @@ def relink_project(source: Path, targets: Path | dict, output: Path, *, expected
     operation = 'experimental_saturn_conversion' if saturn_count else 'plugin_path_relink'
     return {'operation': 'convert' if convert else 'template_replacement' if templates else operation,
             'skipped': skipped,
-            'changes': edits, 'host_validation': 'not_run', 'format_changes': format_changes, 'copy': receipt}
+            'changes': edits, 'host_validation': 'not_run', 'format_changes': format_changes, 'copy': receipt,
+            'instances': instances, 'missing': missing_groups, 'missing_count': missing_count,
+            'output': str(output), 'suffix': suffix}
 
 
 def _waves_missing_reason(reference: dict) -> str | None:
@@ -1342,7 +2325,7 @@ def plan_readiness_gates(
     format_matches: list[dict[str, object]],
     target_format: str | None,
 ) -> dict[str, dict[str, str]]:
-    if len(format_matches) == 1 and format_matches[0].get('identity_match') in EXACT.values():
+    if len(format_matches) == 1 and format_matches[0].get('identity_match') in (*EXACT.values(), WAVES_REPAIR_IDENTITY):
         identity_status = format_matches[0]['identity_match']
         identity_evidence = 'Wrapper and catalog identities match within the same plugin format.'
     elif len(format_matches) == 1 and format_matches[0].get('identity_match') == 'mapped_preset_class':
@@ -1420,7 +2403,7 @@ def plan_readiness_gates(
     }
 
 
-def conversion_plan(report: dict[str, object], target_format: str | None = None) -> dict[str, object]:
+def _legacy_conversion_plan(report: dict[str, object], target_format: str | None = None) -> dict[str, object]:
     jobs = []
     projects = report.get("projects", [])
     if not isinstance(projects, list):
@@ -1574,6 +2557,260 @@ def conversion_plan(report: dict[str, object], target_format: str | None = None)
     return plan
 
 
+def _enrich_legacy_job(job, reference):
+    """Add the plan v2 flat fields to a job produced by the v1 compatibility path."""
+    wrapper = reference.get('wrapper') if isinstance(reference.get('wrapper'), dict) else {}
+    candidates = reference.get('target_candidates', [])
+    if not isinstance(candidates, list):
+        candidates = []
+    name_matches = [candidate for candidate in candidates if isinstance(candidate, dict)]
+    status = str(job.get('status') or '')
+    action = ('convert' if status in ('conversion_available', 'state_test_required')
+              else 'relink' if status == 'relink_available'
+              else 'already_linked' if status == 'already_linked' else 'blocked')
+    option = wrapper.get('conversion') if isinstance(wrapper.get('conversion'), dict) else None
+    if action == 'convert':
+        if option is None:
+            format_matches = job.get('target_candidates') or []
+            option = format_matches[0] if format_matches and isinstance(format_matches[0], dict) else None
+        job['target_candidates'] = [option] if option is not None else []
+    source_format = str(reference.get('format') or '').upper()
+    if option is not None:
+        target_format = str(option.get('format') or 'VST3').upper()
+    elif action in ('relink', 'already_linked'):
+        target_format = source_format or None
+    else:
+        target_format = None
+    installed_formats = sorted({str(c.get('format', '')).upper() for c in name_matches
+                                if c.get('binary_exists') is True and c.get('format')})
+    installed_candidates = [{'format': str(c.get('format', '')).upper(), 'binary_path': c.get('binary_path'),
+                             'plugin_id': c.get('plugin_id')}
+                            for c in name_matches if c.get('binary_exists') is True and c.get('format')]
+    requires_readback = bool(action == 'convert' and option and option.get('mode') == 'installed_vst3')
+    verification = ('installed_plugin_readback' if requires_readback else
+                    'offline_preset_adapter' if action == 'convert' else
+                    'path_only' if action in ('relink', 'already_linked') else 'none')
+    operation = (f'{source_format.lower()}_to_{target_format.lower()}' if action == 'convert' and target_format
+                 else 'relink_path' if action == 'relink' else None)
+    missing = (not installed_formats) and status not in ('multiple_projects', 'target_format_not_selected')
+    identity = None
+    if wrapper.get('plugin_id') and source_format in IDENTITY_KINDS:
+        identity = {'kind': IDENTITY_KINDS[source_format], 'value': wrapper['plugin_id']}
+    saved = _basename_version(reference.get('path'))
+    job.update({
+        'action': action,
+        'target_format': target_format,
+        'target_identity': identity,
+        'operation': operation,
+        'verification': verification,
+        'requires_readback': requires_readback,
+        'missing': missing,
+        'installed_formats': installed_formats,
+        'installed_candidates': installed_candidates,
+        'saved_version_hint': saved,
+        'installed_version': None,
+        'version_diff': None,
+        'version_source': {'saved': saved, 'installed': None},
+    })
+    identity_status = (job.get('readiness_gates') or {}).get('plugin_identity', {}).get('status')
+    job['requires_manual_identity_review'] = bool(name_matches) and identity_status not in (
+        *EXACT.values(), 'mapped_preset_class', 'mapped_class', WAVES_REPAIR_IDENTITY)
+    return job
+
+
+def _job_from_decision(project_entry, reference, decision, target_format, project_count):
+    """Build one plan v2 job from a resolver decision stored in the report sidecar."""
+    wrapper = reference.get('wrapper') if isinstance(reference.get('wrapper'), dict) else {}
+    candidates = reference.get('target_candidates', [])
+    if not isinstance(candidates, list):
+        candidates = []
+    name_matches = [candidate for candidate in candidates if isinstance(candidate, dict)]
+    action = str(decision.get('action') or 'blocked')
+    status = str(decision.get('status') or 'blocked_unverified_identity')
+    reason = str(decision.get('reason') or '')
+    option = decision.get('option') if isinstance(decision.get('option'), dict) else None
+    target_format_value = decision.get('target_format')
+    installed_formats = list(decision.get('installed_formats') or [])
+    installed_candidates = [dict(item) for item in (decision.get('installed_candidates') or []) if isinstance(item, dict)]
+    requested = (None if target_format is None or str(target_format).casefold() in ('', 'auto')
+                 else str(target_format).upper())
+    source_format = str(reference.get('format') or '').upper()
+    selected = target_format_value or requested or (source_format or None)
+    if action == 'convert' and option:
+        job_candidates = [option]
+        format_matches = [option]
+    elif action in ('relink', 'already_linked'):
+        job_candidates = [c for c in name_matches
+                          if str(c.get('format', '')).upper() == str(target_format_value or '').upper()
+                          and c.get('identity_match') in (*EXACT.values(), WAVES_REPAIR_IDENTITY)]
+        if not job_candidates and installed_candidates:
+            job_candidates = [{'format': item['format'], 'binary_path': item['binary_path'],
+                               'plugin_id': item.get('plugin_id'), 'format_change': False, 'binary_exists': True}
+                              for item in installed_candidates]
+        format_matches = job_candidates
+    else:
+        format_matches = [c for c in name_matches
+                          if requested is None or str(c.get('format', '')).upper() == requested]
+        job_candidates = format_matches
+    gates = plan_readiness_gates(name_matches, format_matches, target_format_value or selected)
+    identity_evidence = str(decision.get('identity_evidence') or '')
+    if action == 'convert':
+        gates['plugin_identity'] = {'status': 'candidate', 'evidence': identity_evidence}
+        gates['requested_format'] = {'status': 'candidate_found', 'evidence': f'Verified installed {target_format_value} target.'}
+        gates['target_binary'] = {'status': 'present', 'evidence': option.get('binary_path') if option else None}
+        gates['state_translation'] = {'status': status, 'evidence': reason}
+        gates['project_writer'] = {'status': 'opt_in', 'evidence': reason}
+    elif action in ('relink', 'already_linked'):
+        waves = any(c.get('identity_match') == WAVES_REPAIR_IDENTITY for c in job_candidates)
+        identity_status = (WAVES_REPAIR_IDENTITY if waves
+                           else EXACT.get(str(target_format_value or '').upper(),
+                                          'exact_' + str(target_format_value or '').lower()))
+        gates['plugin_identity'] = {'status': identity_status, 'evidence': identity_evidence}
+        gates['requested_format'] = {'status': 'candidate_found', 'evidence': 'Same-format identity match.'}
+        if installed_candidates:
+            gates['target_binary'] = {'status': 'present', 'evidence': installed_candidates[0].get('binary_path')}
+        gates['state_translation'] = {'status': 'not_assessed', 'evidence': 'Path-only work leaves saved state unchanged.'}
+        gates['project_writer'] = {'status': 'path_only', 'evidence': 'Only the saved binary path changes.'}
+    else:
+        gates['project_writer'] = {'status': 'unavailable', 'evidence': reason}
+    if status == 'preset_export_available':
+        preset = wrapper.get('preset_export') if isinstance(wrapper.get('preset_export'), dict) else None
+        if preset:
+            gates['plugin_identity'] = {'status': 'mapped_preset_class',
+                                        'evidence': preset.get('vst3_cid') or identity_evidence}
+        gates['state_translation'] = {'status': 'preset_only', 'evidence': reason}
+    elif action == 'blocked' and gates['plugin_identity']['status'] == 'mapped_preset_class':
+        gates['state_translation'] = {'status': 'preset_only',
+                                      'evidence': 'The source state supports standalone preset export.'}
+    missing = bool(decision.get('missing'))
+    if project_count != 1 and status in {'relink_available', 'preset_export_available', 'conversion_available', 'state_test_required'}:
+        status = 'multiple_projects'
+        reason = 'Select one standalone FLP or a ZIP containing exactly one FLP before writing.'
+        gates['project_writer'] = {'status': 'unavailable', 'evidence': reason}
+        missing = False
+    if status == 'multiple_projects':
+        missing = False
+    return {
+        'project_entry': project_entry,
+        'source_offset': reference.get('offset'),
+        'source_path': reference.get('path'),
+        'source_plugin': reference.get('plugin_name'),
+        'wrapper': reference.get('wrapper'),
+        'source_format': reference.get('format'),
+        'target_format_requested': selected,
+        'status': status,
+        'reason': reason,
+        'target_candidates': job_candidates,
+        'requires_manual_identity_review': bool(name_matches) and gates['plugin_identity']['status'] not in (
+            *EXACT.values(), 'mapped_preset_class', 'mapped_class', WAVES_REPAIR_IDENTITY),
+        'readiness_gates': gates,
+        'conversion_ready': False,
+        'action': action,
+        'target_format': target_format_value,
+        'target_identity': decision.get('target_identity'),
+        'operation': decision.get('operation'),
+        'verification': decision.get('verification') or 'none',
+        'requires_readback': bool(decision.get('requires_readback')),
+        'missing': missing,
+        'installed_formats': installed_formats,
+        'installed_candidates': installed_candidates,
+        'saved_version_hint': decision.get('saved_version_hint'),
+        'installed_version': decision.get('installed_version'),
+        'version_diff': decision.get('version_diff'),
+        'version_source': decision.get('version_source'),
+    }
+
+
+def _plan_missing(jobs):
+    """Group blocked jobs into missing (not installed anywhere) and not_converted entries."""
+    groups = {}
+    for job in jobs:
+        if job.get('action') != 'blocked':
+            continue
+        status = str(job.get('status') or '')
+        installed = list(job.get('installed_formats') or [])
+        missing = bool(job.get('missing')) if 'missing' in job else (
+            not installed and status not in ('multiple_projects', 'target_format_not_selected'))
+        category = 'missing' if missing else 'not_converted'
+        key = (str(job.get('source_plugin') or 'Unknown plugin'), str(job.get('source_format') or ''), category)
+        group = groups.setdefault(key, {
+            'name': key[0], 'source_format': key[1], 'category': category,
+            'reason': str(job.get('reason') or status), 'count': 0, 'formats': [],
+            'event_indices': [], 'source_paths': [],
+        })
+        group['count'] += 1
+        group['formats'] = sorted(set(group['formats']) | set(installed))
+        index = (job.get('wrapper') or {}).get('event_index')
+        if isinstance(index, int) and index not in group['event_indices']:
+            group['event_indices'].append(index)
+        path = job.get('source_path')
+        if path and path not in group['source_paths']:
+            group['source_paths'].append(path)
+    ordered = sorted(groups.values(), key=lambda item: (0 if item['category'] == 'missing' else 1,
+                                                       -item['count'], str(item['name']).casefold(),
+                                                       item['source_format']))
+    count = sum(item['count'] for item in ordered if item['category'] == 'missing')
+    return ordered, count
+
+
+def conversion_plan(report: dict[str, object], target_format: str | None = None) -> dict[str, object]:
+    """Create a plan v2 from the report decisions (or the v1 compatibility path)."""
+    projects = report.get('projects', [])
+    if not isinstance(projects, list):
+        projects = []
+    key = ('auto' if target_format is None or str(target_format).casefold() in ('', 'auto')
+           else str(target_format).upper())
+    jobs = []
+    for project in projects:
+        if not isinstance(project, dict):
+            continue
+        references = project.get('references', [])
+        if not isinstance(references, list):
+            continue
+        for reference in references:
+            if not isinstance(reference, dict):
+                continue
+            decisions = reference.get('decisions') if isinstance(reference.get('decisions'), dict) else None
+            if decisions and isinstance(decisions.get(key), dict):
+                job = _job_from_decision(project.get('entry'), reference, decisions[key], target_format, len(projects))
+            else:
+                others = [{'entry': None, 'references': []} for _ in range(max(0, len(projects) - 1))]
+                legacy = _legacy_conversion_plan(
+                    {'projects': [{'entry': project.get('entry'), 'references': [reference]}, *others]},
+                    target_format)
+                if not legacy['jobs']:
+                    continue
+                job = _enrich_legacy_job(legacy['jobs'][0], reference)
+            jobs.append(job)
+    missing, missing_count = _plan_missing(jobs)
+    plan = {
+        'plan_version': 2,
+        'tool_version': VERSION,
+        'readback_available': readback_available(),
+        'input': report.get('input'),
+        'target_format': target_format,
+        'mode': 'dry-run',
+        'job_basis': 'one job per readable path reference; not distinct plugin instances',
+        'project_modified': False,
+        'conversion_ready': False,
+        'job_count': len(jobs),
+        'status_counts': dict(Counter(job['status'] for job in jobs)),
+        'jobs': jobs,
+        'missing': missing,
+        'missing_count': missing_count,
+        'limitations': [
+            'Display names alone do not establish identity. VST3 paths require a matching class ID.',
+            'No FLP fields or plugin state are rewritten by this plan command.',
+            'Project-level host validation is pending. A separate preset export does not update automation or replace a wrapper.',
+            'Readable path references may repeat or represent wrapper plugins, so job count is not a guaranteed unique instance count.',
+        ],
+    }
+    archive = report.get('archive')
+    if isinstance(archive, dict):
+        plan['archive'] = archive
+    return plan
+
+
 def coverage(catalog):
     rows = []
     for plugin in catalog['plugins']:
@@ -1595,23 +2832,49 @@ def coverage(catalog):
             'warnings': catalog['warnings'], 'scope': 'Identity and file checks only. No audio plugin was loaded.'}
 
 
+def to_format_choices():
+    choices = ['auto', 'vst3', 'clap']
+    if au_available():
+        choices.append('au')
+    return choices
+
+
+def parse_to_format(value):
+    """Validate --to-format case-insensitively; return 'auto' or an uppercase format."""
+    text = str(value if value is not None else '').strip()
+    choices = to_format_choices()
+    lowered = text.casefold()
+    if lowered in choices:
+        return 'auto' if lowered == 'auto' else lowered.upper()
+    listed = 'auto, vst3, clap or au' if 'au' in choices else 'auto, vst3 or clap'
+    raise ValueError(f'Invalid --to-format value: {text}. Choose {listed}.')
+
+
 def main(argv: list[str] | None = None) -> int:
     raw_args = list(sys.argv[1:] if argv is None else argv)
     if raw_args == ['--vst3-worker']:
         return preset_transfer.worker()
+    if raw_args == ['--clap-worker']:
+        from clap_probe import clap_worker
+        return clap_worker()
+    if raw_args == ['--au-worker']:
+        from au_probe import au_worker
+        return au_worker()
     # Preserve the simple `pluginconverter.py project.flp` form as an alias for inspect.
     if raw_args and raw_args[0] not in {'inspect', 'inventory', 'scan', 'coverage', 'plan', 'relink', 'convert', 'export-saturn',
                                        'export-vst3', '-h', '--help', '--version'}:
         raw_args.insert(0, "inspect")
 
-    parser = argparse.ArgumentParser(description='Convert compatible CLAP and AU instances to installed VST3s in FL Studio project copies.')
+    parser = argparse.ArgumentParser(
+        description='Convert compatible plugin instances to installed formats and repair plugin paths in FL Studio project copies.')
     parser.add_argument('--version', action='version', version=f'pluginconverter {VERSION}')
     commands = parser.add_subparsers(dest="command", required=True)
-    convert = commands.add_parser('convert', help='Transfer CLAP and AU presets to VST3 and repair other plugin paths')
+    convert = commands.add_parser('convert', help='Convert compatible plugin instances and repair plugin paths in a new copy')
     convert.add_argument('project', type=Path)
     selection = convert.add_mutually_exclusive_group()
     selection.add_argument('--targets', type=Path, help='Use a trusted catalog for offline conversion')
-    selection.add_argument('--try-installed', action='store_true', help='Load trusted local VST3s on Windows x64 to verify state readback. Only use with trusted projects.')
+    selection.add_argument('--try-installed', action='store_true', help='Load trusted local VST3, CLAP or AU targets to verify saved state readback. Only use with trusted projects.')
+    convert.add_argument('--to-format', default='auto', help='auto, vst3 or clap (au on macOS arm64)')
     convert.add_argument('--embed-autotune', action='store_true', help='Experimentally embed Auto-Tune Pro AU session data without readback. Older VST3 versions may ignore newer settings.')
     convert.add_argument('--output', '-o', type=Path, required=True, help='New project with the same extension')
     audit = commands.add_parser('coverage', help='Check installed identities against FL Studio database presets')
@@ -1645,7 +2908,7 @@ def main(argv: list[str] | None = None) -> int:
     plan_parser = commands.add_parser("plan", help="Create a no-write conversion readiness plan")
     plan_parser.add_argument('project', type=Path, help='FLP, FST or zipped FLP project')
     plan_parser.add_argument('--targets', type=Path, help='Use a trusted catalog instead of scanning this computer')
-    plan_parser.add_argument('--to-format', default='auto', help='auto (mixed project), VST3, VST2 or CLAP')
+    plan_parser.add_argument('--to-format', default='auto', help='auto, vst3 or clap (au on macOS arm64)')
     plan_parser.add_argument("--output", "-o", type=Path, help="Write JSON plan to this path instead of stdout")
     args = parser.parse_args(raw_args)
     if args.command == 'scan':
@@ -1665,8 +2928,10 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(export_saturn(args.project, args.template, args.output, args.event_index), indent=2))
             return 0
         if args.command == 'convert':
+            args.to_format = parse_to_format(args.to_format)
             receipt = relink_project(args.project, args.targets or scan_local(), args.output, convert=True,
-                                     try_installed=args.try_installed, embed_auto_tune=args.embed_autotune)
+                                     try_installed=args.try_installed, embed_auto_tune=args.embed_autotune,
+                                     target_format=args.to_format)
             print(json.dumps(receipt, indent=2))
             return 0 if receipt['copy'] else 2
         if args.command == 'relink':
@@ -1687,6 +2952,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == 'inventory':
             report = scan_local(args.root, args.fl_database)
         else:
+            args.to_format = parse_to_format(args.to_format)
             catalog = None if args.targets else scan_local()
             report = conversion_plan(report_for(args.project, args.targets, catalog=catalog), args.to_format)
     except (OSError, zipfile.BadZipFile, ValueError, RuntimeError) as error:

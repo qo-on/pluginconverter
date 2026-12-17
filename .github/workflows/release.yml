@@ -24,6 +24,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -B -S -W error -m unittest discover -s tests
+      - name: macOS arm64 native probe round-trip tests
+        run: python -B -S -W error -m unittest discover -s tests -p 'test_macos_native.py' -v
       - run: python -B -S tests/check_release.py pluginconverter.py
 
   package:
@@ -45,9 +47,56 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  package-macos:
+    needs: test
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: 'python -m pip install --only-binary=:all: -r requirements-build.txt'
+      - run: python -B build_macos.py dist
+      - name: Verify the arm64 application
+        run: |
+          set -euo pipefail
+          unpack="$RUNNER_TEMP/pluginconverter-unpack"
+          rm -rf "$unpack"
+          mkdir -p "$unpack"
+          ditto -x -k dist/pluginconverter-*-macos-arm64.zip "$unpack"
+          APP="$unpack/pluginconverter.app"
+          BIN="$APP/Contents/MacOS/pluginconverter"
+          python - "$APP" <<'PY'
+          import plistlib
+          import sys
+          from pathlib import Path
+          from pluginconverter import VERSION
+          app = Path(sys.argv[1])
+          with (app / "Contents" / "Info.plist").open("rb") as stream:
+              info = plistlib.load(stream)
+          assert info["CFBundleShortVersionString"] == VERSION, info["CFBundleShortVersionString"]
+          assert info["CFBundleVersion"] == VERSION, info["CFBundleVersion"]
+          assert info["CFBundleIdentifier"] == "io.github.qo-on.pluginconverter", info["CFBundleIdentifier"]
+          extensions = {ext for kind in info["CFBundleDocumentTypes"]
+                        for ext in kind.get("CFBundleTypeExtensions", [])}
+          assert {"flp", "fst", "zip"} <= extensions, extensions
+          PY
+          codesign --verify --deep --strict "$APP"
+          lipo -archs "$BIN" | grep -q arm64
+          test "$("$BIN" --version)" = "pluginconverter $(python -B -c 'import pluginconverter; print(pluginconverter.VERSION)')"
+          "$BIN" --licenses > /dev/null
+          "$BIN" --help > /dev/null
+          "$BIN" --self-test
+          python -B -S tests/check_release.py "$BIN"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pluginconverter-macos-arm64
+          path: dist/pluginconverter-*-macos-arm64.zip
+          if-no-files-found: error
+
   draft:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
-    needs: package
+    needs: [package, package-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -57,14 +106,16 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: pluginconverter-downloads
+          pattern: pluginconverter-*
+          merge-multiple: true
           path: dist
       - name: Prepare a draft release for the matching tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$GITHUB_REF_NAME" = "$(python3 -B -c 'import pluginconverter; print("v" + pluginconverter.VERSION)')"
-          (cd dist && sha256sum -c SHA256SUMS.txt)
+          rm -f dist/SHA256SUMS.txt
+          (cd dist && sha256sum *.zip *.pyz > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
           if gh release view "$GITHUB_REF_NAME" --json url; then
             echo "A release for this tag already exists. Leaving it unchanged."
             exit 0

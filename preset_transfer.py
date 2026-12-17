@@ -62,9 +62,33 @@ def _worker_command():
     return [sys.executable, '--vst3-worker']
 
 
+def _run_worker_process(command, request, response, env, work, timeout=20):
+    """Start a timed worker process; frozen Windows builds use a private desktop."""
+    frozen_windows = sys.platform == 'win32' and getattr(sys, 'frozen', False)
+    run_isolated = None
+    if frozen_windows:
+        try:
+            from worker_desktop import run_isolated
+        except ImportError:
+            run_isolated = None
+    try:
+        if run_isolated is not None:
+            return run_isolated(command, stdin=request, stdout=response, stderr=subprocess.DEVNULL,
+                                env=env, cwd=work, timeout=timeout)
+        creationflags = 0x08000000 if sys.platform == 'win32' else 0
+        completed = subprocess.run(command, stdin=request, stdout=response, stderr=subprocess.DEVNULL,
+                                   env=env, cwd=work, timeout=timeout, creationflags=creationflags)
+        return completed.returncode
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError('Installed VST3 timed out') from exc
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f'Cannot start the installed plugin worker: {exc}') from exc
+
+
 def readback(path, cid, component, controller):
-    if sys.platform != 'win32':
-        raise ValueError('Installed VST3 testing requires Windows x64')
+    import vst3_probe
+    if not vst3_probe.capability():
+        raise ValueError('Installed VST3 testing requires Windows x64 or macOS arm64')
     command = _worker_command()
     # Antares can fail TLS initialization when the inherited Windows temp path is unwritable.
     with (tempfile.TemporaryDirectory(prefix='pc-vst3-') as work,
@@ -72,13 +96,9 @@ def readback(path, cid, component, controller):
         _write_payload(request, json.dumps([path, cid]).encode(), component, controller)
         request.seek(0)
         env = dict(os.environ, TEMP=work, TMP=work, TMPDIR=work)
-        try:
-            result = subprocess.run(command, stdin=request, stdout=response, stderr=subprocess.DEVNULL,
-                                    env=env, cwd=work, timeout=20)
-        except subprocess.TimeoutExpired as exc:
-            raise ValueError('Installed VST3 timed out') from exc
-        if result.returncode:
-            raise ValueError(f'Installed VST3 failed to load or rejected the saved state (worker exit {result.returncode})')
+        code = _run_worker_process(command, request, response, env, work, timeout=20)
+        if code:
+            raise ValueError(f'Installed VST3 failed to load or rejected the saved state (worker exit {code})')
         response.seek(0)
         comp, cont, ids = (_read_payload(response) for _ in range(3))
         if response.read(1) or len(ids) % 4 or len(ids) > 65536 * 4:
@@ -341,3 +361,12 @@ def pro_q_fields(wrapper, target_path):
             key = 52
         converted[key] = replacements.get(key, value)
     return converted
+
+
+def clap_readback(binary_path, identifier, state, timeout=20):
+    """Probe an installed CLAP plugin through its timed worker."""
+    try:
+        from clap_transfer import clap_readback as runner
+    except ImportError:
+        from clap_probe import clap_readback as runner
+    return runner(binary_path, identifier, state, timeout=timeout)

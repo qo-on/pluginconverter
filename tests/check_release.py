@@ -1,4 +1,4 @@
-"""Run a source script, zipapp or Windows executable on an isolated synthetic project."""
+"""Run a source script, zipapp or native executable on an isolated synthetic project."""
 
 import argparse
 from hashlib import sha256
@@ -18,33 +18,69 @@ from test_flp_events import CLAP, VST3, wrapper_events, wrapper_payload
 from test_pluginconverter import synthetic_flp
 
 
+_MACHO_MAGICS = (
+    b'\xfe\xed\xfa\xce', b'\xce\xfa\xed\xfe',
+    b'\xfe\xed\xfa\xcf', b'\xcf\xfa\xed\xfe',
+    b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca',
+    b'\xca\xfe\xba\xbf', b'\xbf\xba\xfe\xca',
+)
+
+
+def program_kind(program):
+    """Classify a program by its magic bytes: 'pe', 'macho' or 'script'."""
+    try:
+        with Path(program).open('rb') as stream:
+            head = stream.read(4)
+    except OSError:
+        return 'script'
+    if head[:2] == b'MZ':
+        return 'pe'
+    if head in _MACHO_MAGICS:
+        return 'macho'
+    return 'script'
+
+
+def _command_for(program, kind):
+    if kind != 'script':
+        return [str(program)]
+    if program.suffix.lower() == '.py':
+        return [sys.executable, '-E', '-B', '-S', str(program)]
+    return [sys.executable, '-I', '-B', '-S', str(program)]
+
+
 def check(program):
     program = program.resolve(strict=True)
-    command = [program] if program.suffix.lower() == '.exe' else [sys.executable, '-I', '-B', '-S', program]
-    if program.suffix.lower() == '.py':
-        command = [sys.executable, '-E', '-B', '-S', program]
+    kind = program_kind(program)
+    command = _command_for(program, kind)
 
     with tempfile.TemporaryDirectory(prefix='pluginconverter check ') as tmp:
         root = Path(tmp).resolve()
 
-        def run(*args, expected=0):
+        def invoke(*args, expected=0):
             with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
                 result = subprocess.run([*command, *args], cwd=root, stdin=subprocess.DEVNULL,
-                                        stdout=out, stderr=err, timeout=60)
+                                        stdout=out, stderr=err, timeout=90)
                 out.seek(0)
                 err.seek(0)
                 data, errors = out.read(), err.read()
             if result.returncode != expected or (not expected and errors):
                 raise RuntimeError(f'{args} exited {result.returncode}: {errors!r} {data[:500]!r}')
-            return data
+            return data, errors
+
+        def run(*args, expected=0):
+            return invoke(*args, expected=expected)[0]
 
         assert run('--version').strip() == f'pluginconverter {VERSION}'.encode()
         assert b'export-saturn' in run('--help') and b'--convert-saturn' in run('relink', '--help')
         assert b'--root' in run('coverage', '--help') and b'--replace-with' in run('relink', '--help')
         assert b'--root' in run('scan', '--help')
         assert b'--try-installed' in run('convert', '--help')
-        if program.suffix.lower() == '.exe':
+        assert b'--to-format' in run('convert', '--help') and b'--to-format' in run('plan', '--help')
+        if kind != 'script':
             assert b'PyInstaller bootloader' in run('--licenses')
+            menu = run('--menu')
+            assert b'Choose an action' in menu, menu
+            assert b'Convert compatible instances to installed formats and repair plugin paths' in menu, menu
 
         targets = root / 'targets.json'
         plugins = []
@@ -71,9 +107,38 @@ def check(program):
         original = source.read_bytes()
         report = json.loads(run('inspect', source))
         assert report['projects'][0]['event_stream']['recognized_wrappers'] == 2
+
         plan = json.loads(run('plan', source, '--targets', targets, '--to-format', 'VST3'))
-        assert plan['status_counts'] == {'relink_available': 1, 'conversion_available': 1}
-        assert plan['jobs'][1]['target_candidates'][0]['binary_path'] == plugins[1]['binary_path']
+        assert plan['plan_version'] == 2, plan.get('plan_version')
+        assert plan['tool_version'] == VERSION, plan.get('tool_version')
+        assert isinstance(plan['readback_available'], bool), plan.get('readback_available')
+        assert isinstance(plan['missing'], list), plan.get('missing')
+        assert isinstance(plan['missing_count'], int), plan.get('missing_count')
+        assert plan['status_counts'] == {'relink_available': 1, 'conversion_available': 1}, plan['status_counts']
+        jobs = plan['jobs']
+        assert jobs[0]['action'] == 'relink', jobs[0]
+        assert jobs[1]['action'] == 'convert' and jobs[1]['target_format'] == 'VST3', jobs[1]
+        assert jobs[1]['target_candidates'][0]['binary_path'] == plugins[1]['binary_path']
+        for job in jobs:
+            for key in ('action', 'target_format', 'target_identity', 'operation', 'verification',
+                        'requires_readback', 'missing', 'installed_formats', 'installed_candidates',
+                        'saved_version_hint', 'installed_version', 'version_diff', 'version_source'):
+                assert key in job, (key, sorted(job))
+            assert job['action'] in {'convert', 'relink', 'already_linked', 'blocked'}, job['action']
+            assert isinstance(job['requires_readback'], bool)
+            assert isinstance(job['installed_formats'], list)
+            assert isinstance(job['installed_candidates'], list)
+        invalid_output = root / 'invalid.zip'
+        _, errors = invoke('convert', source, '--targets', targets, '-o', invalid_output,
+                           '--to-format', 'vst2', expected=2)
+        assert b'Invalid --to-format value: vst2. Choose auto, vst3' in errors, errors
+        assert (b'Choose auto, vst3 or clap.' in errors
+                or b'Choose auto, vst3, clap or au.' in errors), errors
+        assert not invalid_output.exists()
+        _, errors = invoke('plan', source, '--to-format', 'bogus', expected=2)
+        assert b'Invalid --to-format value: bogus. Choose auto, vst3' in errors, errors
+        assert (b'Choose auto, vst3 or clap.' in errors
+                or b'Choose auto, vst3, clap or au.' in errors), errors
 
         preset = root / 'Saturn 2.vstpreset'
         receipt = json.loads(run('export-saturn', source, '-o', preset))
@@ -112,7 +177,7 @@ def check(program):
         with zipfile.ZipFile(copy) as archive:
             assert archive.read('samples/\u97f3.wav') == bytes(range(256))
             assert values in archive.read('song.flp')
-        if program.suffix.lower() == '.exe':
+        if kind == 'pe' and sys.platform == 'win32':
             # A synthetic bundle is sufficient for the built-in conversion. Never load native code here.
             folder = root / 'Fixtures' / 'Effect.vst3' / 'Contents' / 'Resources'
             folder.mkdir(parents=True)
@@ -123,7 +188,7 @@ def check(program):
             with tempfile.TemporaryFile() as log, tempfile.TemporaryFile() as answers:
                 answers.write(b'no input expected\n')
                 answers.seek(0)
-                subprocess.run([*command, source], cwd=root, stdin=answers, stdout=log, timeout=90,
+                subprocess.run([*command, source], cwd=root, stdin=answers, stdout=log, timeout=120,
                                env=dict(os.environ, VST3_PATH=str(root / 'Fixtures')), check=True)
                 log.seek(0)
                 text = log.read()
@@ -137,8 +202,9 @@ def check(program):
                     assert values in archive.read('song.flp')
                     assert archive.read('samples/\u97f3.wav') == bytes(range(256))
             else:
-                # A real installation on the build computer can make this test class ambiguous.
-                assert b'Multiple matching VST3' in text, text
+                # A real installation on the build computer can make this test class ambiguous;
+                # the drop then leaves the project unchanged and says why.
+                assert b'Multiple matching VST3' in text or b'No copy created' in text, text
             assert source.read_bytes() == original
     print(f'{program.name} passed release checks')
 

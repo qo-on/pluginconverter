@@ -1,249 +1,286 @@
+// Rain pixel effect adapted from Dubias (github.com/Ikaleio/dubias) - Copyright (c) 2026 xqy2006 - MIT License.
+// Full notice: assets/THIRD-PARTY-DUBIAS.txt. The hero background is a 2D port of the Dubias rain shader,
+// drawn at four brightness levels (0.25, 0.5, 0.75, 1) so its motion stays smooth.
 (() => {
+  "use strict";
+
   const root = document.documentElement;
-  const themeButton = document.querySelector("[data-theme-toggle]");
+  root.classList.add("js");
 
-  if (themeButton) {
-    const scheme = window.matchMedia("(prefers-color-scheme: dark)");
-    const isDark = () =>
-      root.dataset.theme === "dark" ||
-      (!root.dataset.theme && scheme.matches);
+  // rain-core:start
+  // Pure port of the Dubias rain shader. row 0 is the top row of the canvas.
+  // quantized=true keeps the shader's steps(20) time step for the reference vectors;
+  // the background animation passes false so the trails move continuously between frames.
+  const fract = (value) => value - Math.floor(value);
+  const mod = (value, divisor) => value - divisor * Math.floor(value / divisor);
+  const step = (edge, value) => (value < edge ? 0 : 1);
+  function hash(px, py, seed) {
+    let a = fract((px + seed) * 0.1031);
+    let b = fract((py + seed) * 0.1031);
+    let c = a;
+    const d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33);
+    a += d;
+    b += d;
+    c += d;
+    return fract((a + b) * c);
+  }
+  function rainValue(col, row, cols, rows, time, seed, quantized = true) {
+    const t = quantized ? Math.floor(time * 20) / 20 : Math.max(0, time);
+    const h = hash(col, 7, seed);
+    const len = 3 + Math.floor(hash(col, 11, seed) * 8);
+    const span = rows + len * 2;
+    const travel = t * (5 + h * 9) + h * 50;
+    const d = mod(travel, span) - len - row;
+    const active = step(0.45, hash(col, Math.floor(travel / span), seed));
+    const trail = step(0, d) * step(d, len) * (1 - d / (len + 1));
+    const k = Math.floor(t * 9);
+    const glyph = step(0.3, hash(col + k * 3, (rows - 1 - row) + k, seed));
+    const lead = step(0, d) * (1 - step(1, d));
+    return Math.min(Math.max(active * Math.max(trail * trail * glyph * 0.8, lead), 0), 1);
+  }
+  // rain-core:end
 
-    const syncTheme = () => {
-      themeButton.setAttribute("aria-pressed", String(isDark()));
+  // Four lit brightness states plus off. Each cell snaps to the nearest level so the
+  // matrix reads as a stepped LED grid while the trails still move continuously.
+  const LEVELS = [0, 0.25, 0.5, 0.75, 1];
+  const clamp01 = (value) => Math.min(1, Math.max(0, value));
+  function quantizeLevel(value) {
+    return LEVELS[Math.round(clamp01(value) * 4)];
+  }
+
+  const parseColor = (value, fallback) => {
+    const text = String(value || "").trim();
+    let match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(text);
+    if (match) {
+      let digits = match[1];
+      if (digits.length === 3) digits = digits.split("").map((part) => part + part).join("");
+      return [parseInt(digits.slice(0, 2), 16), parseInt(digits.slice(2, 4), 16), parseInt(digits.slice(4, 6), 16)];
+    }
+    match = /^rgba?\(([^)]+)\)$/i.exec(text);
+    if (match) {
+      const parts = match[1].split(",").map((part) => parseFloat(part));
+      if (parts.length >= 3) return [parts[0], parts[1], parts[2]];
+    }
+    return fallback;
+  };
+
+  function initTheme() {
+    const button = document.querySelector("[data-theme-toggle]");
+    if (!button) return;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    const sync = () => {
+      const dark = root.dataset.theme === "dark";
+      button.hidden = false;
+      button.setAttribute("aria-pressed", String(dark));
+      if (meta) meta.setAttribute("content", dark ? "#14130F" : "#F2EFE6");
     };
-
-    themeButton.hidden = false;
-    syncTheme();
-    themeButton.addEventListener("click", () => {
-      const next = isDark() ? "light" : "dark";
+    sync();
+    button.addEventListener("click", () => {
+      const next = root.dataset.theme === "dark" ? "light" : "dark";
       root.dataset.theme = next;
       try {
         localStorage.setItem("pluginconverter-theme", next);
-      } catch (_error) {
+      } catch (error) {
         // The toggle still works for this page when storage is unavailable.
       }
-      syncTheme();
+      sync();
     });
-    if (typeof scheme.addEventListener === "function") {
-      scheme.addEventListener("change", syncTheme);
-    }
   }
 
-  const canvas = document.querySelector("[data-matrix]");
-  if (!canvas) return;
-
-  const toggle = canvas.parentElement.querySelector("[data-matrix-toggle]");
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const glyphs = {
-    " ": ["   ", "   ", "   ", "   ", "   ", "   ", "   "],
-    "C": [" ####", "#    ", "#    ", "#    ", "#    ", "#    ", " ####"],
-    "E": ["#####", "#    ", "#    ", "#### ", "#    ", "#    ", "#####"],
-    "G": [" ####", "#    ", "#    ", "#  ##", "#   #", "#   #", " ####"],
-    "I": ["#####", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "#####"],
-    "L": ["#    ", "#    ", "#    ", "#    ", "#    ", "#    ", "#####"],
-    "N": ["#   #", "##  #", "# # #", "#  ##", "#   #", "#   #", "#   #"],
-    "O": [" ### ", "#   #", "#   #", "#   #", "#   #", "#   #", " ### "],
-    "P": ["#### ", "#   #", "#   #", "#### ", "#    ", "#    ", "#    "],
-    "R": ["#### ", "#   #", "#   #", "#### ", "# #  ", "#  # ", "#   #"],
-    "T": ["#####", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "#####"],
-    "U": ["#   #", "#   #", "#   #", "#   #", "#   #", "#   #", " ### "],
-    "V": ["#   #", "#   #", "#   #", "#   #", "#   #", " # # ", "  #  "],
-  };
-  const message = "PLUGIN CONVERTER";
-  const glyphRows = 7;
-  const context = canvas.getContext("2d");
-  if (!context) {
-    canvas.classList.add("is-fallback");
-    return;
+  function initMenu() {
+    const menu = document.querySelector("details.menu");
+    if (!menu) return;
+    menu.addEventListener("click", (event) => {
+      if (event.target.closest("a")) menu.open = false;
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && menu.open) {
+        menu.open = false;
+        const summary = menu.querySelector("summary");
+        if (summary) summary.focus();
+      }
+    });
   }
 
-  let scale = 1;
-  let gap = 1;
-  let textColumns = 0;
-  let textCells = [];
-  let cell = 4;
-  let columns = 0;
-  let matrixRows = 0;
-  let originX = 0;
-  let originY = 0;
-  let frameId = 0;
-  let running = !reducedMotion.matches;
-  let start = performance.now();
-  let pausedAt = 0;
-  let ink = "#171812";
-  let accent = "#b53a21";
+  function initMatrix() {
+    const canvas = document.querySelector("[data-matrix-canvas]");
+    const host = canvas ? canvas.closest(".hero") : null;
+    const toggle = document.querySelector("[data-matrix-toggle]");
+    if (!canvas || !host || !toggle) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
 
-  const palette = () => {
-    const styles = getComputedStyle(root);
-    ink = styles.getPropertyValue("--ink").trim() || ink;
-    accent = styles.getPropertyValue("--accent").trim() || accent;
-  };
+    const STILL_TIME = 3.7;
+    const RATE = 0.9;
+    const BASE_ALPHA = 0.55;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const seed = Math.random() * 64;
 
-  const noise = (x, y) => {
-    const value = Math.abs(Math.sin((x + 1) * 12.9898 + (y + 1) * 78.233) * 43758.5453);
-    return value - Math.floor(value);
-  };
+    let cols = 0;
+    let rows = 0;
+    let pixel = 4;
+    let levels = null;
+    let fill = [];
+    let ink = [23, 21, 15];
+    let running = !reducedMotion.matches;
+    let visible = true;
+    let frame = 0;
+    let rebuildFrame = 0;
+    let lastTime = 0;
+    let elapsed = 0;
 
-  const setText = (nextScale, nextGap) => {
-    scale = nextScale;
-    gap = nextGap;
-    textCells = [];
-    let x = 0;
-    for (const character of message) {
-      const rows = glyphs[character];
-      const width = rows[0].length;
-      rows.forEach((values, row) => {
-        [...values].forEach((value, column) => {
-          if (value !== "#") return;
-          for (let dy = 0; dy < scale; dy += 1) {
-            for (let dx = 0; dx < scale; dx += 1) {
-              textCells.push([x + column * scale + dx, row * scale + dy]);
-            }
-          }
-        });
-      });
-      x += width * scale + gap;
-    }
-    textColumns = x - gap;
-  };
+    const readInk = () => {
+      ink = parseColor(getComputedStyle(root).getPropertyValue("--ink"), ink);
+      fill = LEVELS.map((level) => `rgba(${ink[0]}, ${ink[1]}, ${ink[2]}, ${level * BASE_ALPHA})`);
+    };
 
-  const resize = () => {
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.max(1, Math.round(width * ratio));
-    canvas.height = Math.max(1, Math.round(height * ratio));
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-
-    const nextScale = width >= 760 ? 2 : 1;
-    setText(nextScale, nextScale === 2 ? 2 : 1);
-    const textHeight = glyphRows * scale;
-    cell = Math.max(
-      scale === 1 ? 3 : 2,
-      Math.min(
-        10,
-        Math.floor(Math.min((width - 28) / (textColumns + 8), (height - 24) / textHeight)),
-      ),
-    );
-    columns = Math.ceil(width / cell);
-    matrixRows = Math.ceil(height / cell);
-    originX = (width - textColumns * cell) / 2;
-    originY = (height - textHeight * cell) / 2;
-    palette();
-  };
-
-  const draw = (now) => {
-    const elapsed = running ? (now - start) / 1000 : pausedAt / 1000;
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-    context.clearRect(0, 0, width, height);
-    const scan = (elapsed * 20) % (columns + 12) - 6;
-    const secondScan = (elapsed * 11 + columns * 0.55) % (columns + 12) - 6;
-
-    for (let row = 0; row < matrixRows; row += 1) {
-      for (let column = 0; column < columns; column += 1) {
-        const random = noise(column, row);
-        const wave = Math.exp(-Math.pow((column - scan) / 3.4, 2));
-        const secondWave = Math.exp(-Math.pow((column - secondScan) / 6.5, 2));
-        if (random < 0.17 + wave * 0.18 + secondWave * 0.08) {
-          context.globalAlpha = 0.045 + random * 0.12 + wave * 0.2 + secondWave * 0.09;
-          context.fillStyle = ink;
-          context.fillRect(column * cell, row * cell, cell - 1, cell - 1);
+    const draw = (time) => {
+      if (!levels) return;
+      let index = 0;
+      for (let row = 0; row < rows; row += 1) {
+        for (let col = 0; col < cols; col += 1, index += 1) {
+          levels[index] = Math.round(quantizeLevel(rainValue(col, row, cols, rows, time, seed, false)) * 4);
         }
       }
-    }
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      for (let brightness = 1; brightness <= 4; brightness += 1) {
+        let cursor = 0;
+        let open = false;
+        context.fillStyle = fill[brightness];
+        for (let row = 0; row < rows; row += 1) {
+          for (let col = 0; col < cols; col += 1, cursor += 1) {
+            if (levels[cursor] !== brightness) continue;
+            if (!open) {
+              context.beginPath();
+              open = true;
+            }
+            context.rect(col * pixel, row * pixel, pixel, pixel);
+          }
+        }
+        if (open) context.fill();
+      }
+    };
 
-    const textX = originX / cell;
-    textCells.forEach(([column, row]) => {
-      const distance = Math.abs(column + textX - scan);
-      const wave = Math.exp(-Math.pow(distance / 4.6, 2));
-      context.globalAlpha = 0.7 + wave * 0.3;
-      context.fillStyle = accent;
-      context.fillRect(
-        Math.round(originX + column * cell),
-        Math.round(originY + row * cell),
-        cell - 1,
-        cell - 1,
-      );
-    });
-    context.globalAlpha = 1;
-  };
+    const build = () => {
+      const width = host.clientWidth;
+      const height = host.clientHeight;
+      if (!width || !height) return;
+      const cell = width >= 620 ? 4 : 3;
+      const ratio = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+      pixel = Math.max(2, Math.round(cell * ratio));
+      cols = Math.max(24, Math.ceil(width / cell));
+      rows = Math.max(8, Math.ceil(height / cell));
+      canvas.width = cols * pixel;
+      canvas.height = rows * pixel;
+      canvas.style.width = `${cols * cell}px`;
+      canvas.style.height = `${rows * cell}px`;
+      levels = new Uint8Array(cols * rows);
+      readInk();
+      draw(elapsed);
+    };
 
-  const tick = (now) => {
-    if (!running) {
-      draw(now);
-      return;
-    }
-    draw(now);
-    frameId = window.requestAnimationFrame(tick);
-  };
+    const tick = (now) => {
+      frame = 0;
+      if (!running || !visible || reducedMotion.matches || document.hidden) return;
+      if (!lastTime) lastTime = now;
+      const delta = Math.min(0.1, (now - lastTime) / 1000);
+      lastTime = now;
+      elapsed += delta * RATE;
+      if (elapsed > 3600) elapsed -= 3600;
+      draw(elapsed);
+      frame = requestAnimationFrame(tick);
+    };
 
-  const syncMotion = () => {
+    const start = () => {
+      if (!running || !visible || reducedMotion.matches || document.hidden || frame) return;
+      lastTime = 0;
+      frame = requestAnimationFrame(tick);
+    };
+
+    const stop = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      lastTime = 0;
+    };
+
+    const syncToggle = () => {
+      toggle.hidden = reducedMotion.matches;
+      toggle.setAttribute("aria-pressed", String(running && !reducedMotion.matches));
+    };
+
+    toggle.hidden = false;
+    readInk();
+    build();
+    syncToggle();
     if (reducedMotion.matches) {
-      running = false;
-      pausedAt = 0;
-      if (toggle) toggle.hidden = true;
-      if (frameId) window.cancelAnimationFrame(frameId);
-      frameId = 0;
-      draw(performance.now());
-      return;
+      stop();
+      draw(STILL_TIME);
+    } else {
+      start();
     }
-    if (toggle) {
-      toggle.hidden = false;
-      toggle.textContent = running ? toggle.dataset.pauseLabel : toggle.dataset.playLabel;
-      toggle.setAttribute("aria-pressed", String(!running));
-    }
-    if (running && !frameId) {
-      frameId = window.requestAnimationFrame(tick);
-    }
-  };
 
-  if (toggle) {
     toggle.addEventListener("click", () => {
       running = !running;
+      syncToggle();
       if (running) {
-        start = performance.now() - pausedAt;
-        frameId = window.requestAnimationFrame(tick);
+        start();
       } else {
-        pausedAt = performance.now() - start;
-        window.cancelAnimationFrame(frameId);
-        frameId = 0;
-        draw(performance.now());
+        stop();
+        draw(elapsed);
       }
-      toggle.textContent = running ? toggle.dataset.pauseLabel : toggle.dataset.playLabel;
-      toggle.setAttribute("aria-pressed", String(!running));
     });
-  }
 
-  resize();
-  syncMotion();
-  if (typeof MutationObserver === "function") {
+    new IntersectionObserver((entries) => {
+      for (const entry of entries) visible = entry.isIntersecting;
+      if (visible) start(); else stop();
+    }, { rootMargin: "64px" }).observe(host);
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) stop(); else start();
+    });
+
+    new ResizeObserver(() => {
+      if (rebuildFrame) cancelAnimationFrame(rebuildFrame);
+      rebuildFrame = requestAnimationFrame(() => {
+        rebuildFrame = 0;
+        build();
+        if (reducedMotion.matches) {
+          stop();
+          draw(STILL_TIME);
+        } else {
+          draw(elapsed);
+        }
+      });
+    }).observe(host);
+
+    const onMotionChange = () => {
+      if (reducedMotion.matches) {
+        running = false;
+        stop();
+        draw(STILL_TIME);
+      } else {
+        running = true;
+        start();
+      }
+      syncToggle();
+    };
+    if (typeof reducedMotion.addEventListener === "function") {
+      reducedMotion.addEventListener("change", onMotionChange);
+    }
+
     new MutationObserver(() => {
-      palette();
-      draw(performance.now());
+      readInk();
+      if (reducedMotion.matches) {
+        draw(STILL_TIME);
+      } else if (!running) {
+        draw(elapsed);
+      } else if (!frame) {
+        start();
+      }
     }).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
   }
-  if (typeof ResizeObserver === "function") {
-    new ResizeObserver(() => {
-      resize();
-      draw(performance.now());
-    }).observe(canvas);
-  } else {
-    window.addEventListener("resize", () => {
-      resize();
-      draw(performance.now());
-    });
-  }
-  if (typeof reducedMotion.addEventListener === "function") {
-    reducedMotion.addEventListener("change", syncMotion);
-  }
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      if (frameId) window.cancelAnimationFrame(frameId);
-      frameId = 0;
-    } else if (running) {
-      start = performance.now() - pausedAt;
-      frameId = window.requestAnimationFrame(tick);
-    }
-  });
+
+  initTheme();
+  initMenu();
+  initMatrix();
 })();

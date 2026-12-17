@@ -34,7 +34,9 @@ def build(destination, single_file=False):
                            + '\n\nPyInstaller bootloader\n\n' + bootloader_license.read_text(encoding='utf-8'),
                            encoding='utf-8')
         mode = '--onefile' if single_file else '--onedir'
-        subprocess.run([sys.executable, '-m', 'PyInstaller', mode, '--console', '--noupx',
+        # PyInstaller 6.x: console subsystem, but the console is hidden when the
+        # process owns it (Explorer drop or double-click). A shared cmd console stays visible.
+        subprocess.run([sys.executable, '-m', 'PyInstaller', mode, '--console', '--hide-console', 'hide-early', '--noupx',
                         '--name', 'pluginconverter', '--specpath', work, '--workpath', work / 'build',
                         '--distpath', work / 'dist', '--add-data', f'{notices}:.',
                         '--log-level', 'WARN', ROOT / 'windows_console.py'], cwd=ROOT, check=True)

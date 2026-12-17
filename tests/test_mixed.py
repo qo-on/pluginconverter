@@ -109,6 +109,20 @@ class MixedTests(unittest.TestCase):
         self.assertEqual(record.fields, self.fx | {2: self.clap[2], 55: self.paths[0].encode()})
         self.assertEqual(before, self.source.read_bytes())
 
+    def test_substitute_with_vst2_template_keeps_exact_keyset(self):
+        template = self.root / 'Replacement.fst'
+        template.write_bytes(synthetic_flp(saved(self.instrument)))
+        generator = self.clap | {50: struct.pack('<4I', 12, 0, 0, 0)}
+        self.source.write_bytes(synthetic_flp(saved(generator)))
+        before = self.source.read_bytes()
+        receipt = port.relink_project(self.source, self.catalog, self.output, templates={5: template})
+        self.assertFalse(receipt['changes'][0]['original_settings_transferred'])
+        self.assertEqual(receipt['format_changes'], 1)
+        record, = flp.wrappers(port.parse_stream(port.parse_flp_container(self.output.read_bytes())))
+        self.assertEqual(record.format, 'VST2')
+        self.assertEqual(record.fields, self.instrument | {2: generator[2], 55: self.paths[1].encode()})
+        self.assertEqual(before, self.source.read_bytes())
+
     def test_substitute_rejects_unsafe_inputs_without_writing(self):
         template = self.root / 'Replacement.fst'
         self.source.write_bytes(synthetic_flp(saved(self.clap)))

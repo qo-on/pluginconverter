@@ -1,261 +1,262 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="light dark">
-    <title>pluginconverter: repair FL Studio plugin version and format conflicts</title>
-    <meta name="description" content="pluginconverter repairs plugin version and path conflicts in FL Studio projects and converts compatible CLAP and Audio Unit instances to installed VST3s while preserving saved settings.">
-    <link rel="canonical" href="https://qo-on.github.io/pluginconverter/">
-    <link rel="alternate" hreflang="en" href="https://qo-on.github.io/pluginconverter/">
-    <link rel="alternate" hreflang="ru" href="https://qo-on.github.io/pluginconverter/ru/">
-    <link rel="alternate" hreflang="x-default" href="https://qo-on.github.io/pluginconverter/">
-    <meta property="og:type" content="website">
-    <meta property="og:title" content="pluginconverter for FL Studio">
-    <meta property="og:description" content="Fix plugin version and path conflicts, convert compatible CLAP and AU instances to VST3, and keep saved presets in a new copy.">
-    <meta property="og:url" content="https://qo-on.github.io/pluginconverter/">
-    <meta property="og:image" content="https://qo-on.github.io/pluginconverter/assets/desktop-window.png">
-    <meta property="og:image:width" content="1080">
-    <meta property="og:image:height" content="640">
-    <meta property="og:image:alt" content="The pluginconverter desktop window showing a sample project with checkmarked conversions and a path repair.">
-    <meta name="twitter:card" content="summary_large_image">
-    <meta name="theme-color" content="#f7f3e9" media="(prefers-color-scheme: light)">
-    <meta name="theme-color" content="#151612" media="(prefers-color-scheme: dark)">
-    <link rel="preload" href="assets/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="assets/styles.css">
-    <script>
-      try {
-        const saved = localStorage.getItem("pluginconverter-theme");
-        if (saved === "light" || saved === "dark") {
-          document.documentElement.dataset.theme = saved;
-        }
-      } catch (_error) {}
-    </script>
-    <script src="assets/site.js" defer></script>
-  </head>
-  <body>
-    <a class="skip-link" href="#main">Skip to content</a>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>pluginconverter</title>
+<meta name="description" content="Repair FL Studio plugin version, path and format conflicts. Verified changes go into a new copy; the original stays untouched.">
+<link rel="canonical" href="https://qo-on.github.io/pluginconverter/">
+<link rel="alternate" hreflang="en" href="https://qo-on.github.io/pluginconverter/">
+<link rel="alternate" hreflang="ru" href="https://qo-on.github.io/pluginconverter/ru/">
+<link rel="alternate" hreflang="x-default" href="https://qo-on.github.io/pluginconverter/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="pluginconverter">
+<meta property="og:description" content="Repair FL Studio plugin version, path and format conflicts. Verified changes go into a new copy.">
+<meta property="og:url" content="https://qo-on.github.io/pluginconverter/">
+<meta property="og:image" content="https://qo-on.github.io/pluginconverter/assets/desktop-window.png">
+<meta property="og:image:width" content="1080">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="pluginconverter review window showing a project's plugins, ticked changes and the name of the new copy.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#F2EFE6">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="preload" href="assets/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<script>
+(function(){var t="light";try{var s=localStorage.getItem("pluginconverter-theme");if(s==="light"||s==="dark")t=s;}catch(e){}
+document.documentElement.dataset.theme=t;
+var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",t==="dark"?"#14130F":"#F2EFE6");})();
+</script>
+<link rel="stylesheet" href="assets/styles.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
 
-    <header class="site-header">
-      <div class="shell header-inner">
-        <a class="wordmark" href="./" aria-label="pluginconverter home">
-          pluginconverter
-          <span class="wordmark-note">for FL Studio</span>
-        </a>
-        <nav class="primary-nav" aria-label="Primary">
-          <a href="#functions">Functions</a>
-          <a href="#compatibility">Compatibility</a>
+<header class="masthead">
+  <div class="wrap masthead-row">
+    <a class="brand" href="./" aria-label="pluginconverter home">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">pluginconverter</span>
+      <span class="brand-note">for FL Studio</span>
+    </a>
+    <nav class="site-nav" aria-label="Sections">
+      <a href="#what">What it does</a>
+      <a href="#formats">Formats</a>
+      <a href="#trust">Verification</a>
+      <a href="#download">Download</a>
+    </nav>
+    <div class="masthead-tools">
+      <button class="toggle motion-toggle" type="button" data-matrix-toggle aria-pressed="false" hidden>Matrix motion</button>
+      <button class="toggle" type="button" data-theme-toggle aria-pressed="false" hidden>Dark theme</button>
+      <span class="lang" role="group" aria-label="Language">
+        <a href="./" lang="en" hreflang="en" aria-current="page">EN</a>
+        <span aria-hidden="true">/</span>
+        <a href="ru/" lang="ru" hreflang="ru">RU</a>
+      </span>
+      <details class="menu">
+        <summary>Menu</summary>
+        <nav aria-label="Menu">
+          <a href="#what">What it does</a>
+          <a href="#formats">Formats</a>
+          <a href="#trust">Verification</a>
           <a href="#download">Download</a>
         </nav>
-        <div class="header-actions">
-          <button class="theme-toggle" type="button" data-theme-toggle aria-pressed="false" hidden>Dark theme</button>
-          <div class="lang-switch" role="group" aria-label="Language">
-            <a href="./" lang="en" hreflang="en" aria-current="page">EN</a>
-            <a href="ru/" lang="ru" hreflang="ru">RU</a>
-          </div>
-        </div>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <section class="hero" id="hero" aria-labelledby="hero-title">
+    <canvas class="hero-matrix" data-matrix-canvas aria-hidden="true"></canvas>
+    <div class="wrap hero-inner">
+    <p class="kicker">FL Studio project repair <span>/</span> v1.0.0</p>
+    <h1 class="sign" id="hero-title">plugin-converter</h1>
+    <div class="hero-body">
+      <p class="lead">Repair FL Studio plugin version, path and format conflicts. Verified changes are written to a new copy; the original project is never modified.</p>
+      <div class="hero-actions">
+        <a class="btn" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-windows-x64.zip">Download for Windows x64</a>
+        <a class="btn btn-quiet" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-macos-arm64.zip">Download for macOS arm64</a>
       </div>
-    </header>
+    </div>
+    <dl class="spec-row">
+      <div><dt>Version</dt><dd>1.0.0</dd></div>
+      <div><dt>Windows</dt><dd>x64 EXE</dd></div>
+      <div><dt>macOS</dt><dd>arm64 .app</dd></div>
+      <div><dt>Network</dt><dd>not used</dd></div>
+    </dl>
+    </div>
+  </section>
 
-    <main id="main">
-      <section class="hero shell" aria-labelledby="hero-title">
-        <div class="signal-band">
-          <div class="signal-matrix-wrap">
-            <canvas class="signal-matrix" data-matrix width="1077" height="180" role="img" aria-label="Animated pixel matrix spelling PLUGIN CONVERTER">PLUGIN CONVERTER</canvas>
-            <div class="signal-meta">
-              <span class="signal-caption">Project repair for FL Studio</span>
-              <button class="matrix-toggle" type="button" data-matrix-toggle aria-pressed="false" data-pause-label="Pause motion" data-play-label="Play motion" hidden>Pause motion</button>
-            </div>
-            <noscript><p class="matrix-fallback">PLUGIN CONVERTER</p></noscript>
-          </div>
-        </div>
-        <div class="hero-main">
-          <p class="eyebrow">FL Studio project repair</p>
-          <h1 id="hero-title">
-            <span>Fix the mismatch.</span>
-            <span class="accent-line">Keep the preset.</span>
-          </h1>
-          <div class="hero-details">
-            <div class="hero-copy">
-              <p class="lead">pluginconverter repairs plugin version and path conflicts in FL Studio projects, and moves compatible CLAP and Audio Unit instances to the VST3 versions installed on your machine. Saved settings travel into a new copy. Your original file never changes.</p>
-              <div class="actions">
-                <a class="button" href="https://github.com/qo-on/pluginconverter/releases/latest">Download for Windows</a>
-                <a class="text-link" href="#functions">What it actually does</a>
-              </div>
-            </div>
-            <aside class="hero-facts" aria-label="What pluginconverter does">
-              <dl>
-                <dt>Fixes</dt>
-                <dd>Version + path conflicts</dd>
-                <dt>Converts</dt>
-                <dd>CLAP + AU → VST3</dd>
-                <dt>Keeps</dt>
-                <dd>Saved plugin settings</dd>
-                <dt>Runs</dt>
-                <dd>Windows app, macOS CLI</dd>
-              </dl>
-            </aside>
-          </div>
-        </div>
-      </section>
-
-      <figure class="product-shot shell">
-        <div class="shot-frame">
-          <img src="assets/desktop-window.png" width="1080" height="640" decoding="async" fetchpriority="high" alt="The pluginconverter desktop window showing a sample FL Studio project with checkmarked CLAP and Audio Unit conversions and one path repair.">
-        </div>
-        <figcaption><strong>Demo project in the desktop window.</strong> Tick conversions and path repairs, inspect the source and destination paths, then save one new copy.</figcaption>
-      </figure>
-
-      <section class="section section-functions" id="functions" aria-labelledby="functions-title">
-        <div class="shell how-grid">
-          <div class="section-head">
-            <p class="eyebrow">Actual functions</p>
-            <h2 id="functions-title">Not just a format swap.</h2>
-            <p class="how-intro">A project can have several different plugin problems. pluginconverter works on the ones it can prove against the plugins installed on your machine.</p>
-            <p class="small-note">The desktop window and drag-and-drop use the same verified changes. The text menu exposes the operations separately.</p>
-          </div>
-          <ol class="steps">
-            <li>
-              <span class="step-index" aria-hidden="true">01</span>
-              <div>
-                <h3>Repair version and path conflicts</h3>
-                <p>Points an instance at the installed copy when its class ID matches. An old Waves WaveShell path is a common case: the project says 17.1 and the PC has 17.9. Matching VST3, VST2 and CLAP paths can be repaired the same way. The plugin format stays the same, and its saved state is not rewritten.</p>
-              </div>
-            </li>
-            <li>
-              <span class="step-index" aria-hidden="true">02</span>
-              <div>
-                <h3>Convert compatible CLAP and AU to VST3</h3>
-                <p>Effects and instruments. pluginconverter identifies the installed VST3, loads the saved state into it, and requires the plugin to return matching processor state before writing a conversion. There is no fixed list of brands.</p>
-              </div>
-            </li>
-            <li>
-              <span class="step-index" aria-hidden="true">03</span>
-              <div>
-                <h3>Keep settings and assets in a new copy</h3>
-                <p>Writes a <code> - VST3</code> copy only when an allowed change exists. Untouched plugin records, audio assets and the original project stay as they were.</p>
-              </div>
-            </li>
-            <li>
-              <span class="step-index" aria-hidden="true">04</span>
-              <div>
-                <h3>Review, export or replace manually</h3>
-                <p>Tick individual changes in the desktop window or use the CLI. Export a saved VST3 preset. Manual replacement uses the settings from the donor file, not the original preset.</p>
-              </div>
-            </li>
-          </ol>
-        </div>
-      </section>
-
-      <section class="section section-compat" id="compatibility" aria-labelledby="compat-title">
-        <div class="shell compat-grid">
-          <div class="section-head">
-            <p class="eyebrow">Direction + platforms</p>
-            <h2 id="compat-title">Repair in place. Convert one way.</h2>
-            <p class="lead">Format conversion is one-way. A CLAP or Audio Unit instance can become an installed VST3. A VST3 is not converted back to AU or CLAP. Version and path repairs work in place and do not change the plugin format.</p>
-            <div class="direction-grid">
-              <div class="direction-item">
-                <p class="direction-label">Convert</p>
-                <p class="direction-flow"><span>CLAP + AU</span><span class="flow-arrow" aria-hidden="true">→</span><span>VST3</span></p>
-                <p>Effects and instruments. State is verified against the installed VST3 before writing.</p>
-              </div>
-              <div class="direction-item">
-                <p class="direction-label">Repair in place</p>
-                <p class="direction-flow"><span>VST3 · VST2 · CLAP</span></p>
-                <p>Old paths and versions are relinked when class identity matches. Format and saved settings stay where they are.</p>
-              </div>
-            </div>
-            <div class="platform-grid">
-              <div class="platform-item">
-                <p class="platform-label">Windows x64</p>
-                <h3>Desktop app + CLI</h3>
-                <p>The packaged window, drag and drop, readback validation, path repair and preset export.</p>
-              </div>
-              <div class="platform-item">
-                <p class="platform-label">macOS</p>
-                <h3>CLI + source</h3>
-                <p>Inspect projects, plan changes and relink matching same-format paths. No packaged macOS app. Installed VST3 readback and the generic conversion need Windows x64.</p>
-              </div>
-            </div>
-          </div>
-          <div class="compat-detail">
-            <h3>Tested with</h3>
-            <p class="fine tested-intro">These are tests, not limits. Other compatible plugins use the same checks.</p>
-            <ul class="tested-list">
-              <li>
-                <h4>FabFilter Pro-Q 4</h4>
-                <p>CLAP effect. The test project kept its parameter values, controller data and metadata.</p>
-              </li>
-              <li>
-                <h4>Auto-Key</h4>
-                <p>Audio Unit effect. Matched to the installed VST3 and verified with a preset state readback.</p>
-              </li>
-              <li>
-                <h4>Waves WaveShell</h4>
-                <p>An older saved WaveShell path was planned against the installed shell version by its VST3 class ID. A product missing from the installed shell stays unchanged and the report names the installed products.</p>
-              </li>
-              <li>
-                <h4>Mixed FL Studio projects</h4>
-                <p>Plugin instances, audio assets and existing VST3 records stayed in place while the copy was written. Projects saved on macOS can be repaired on Windows.</p>
-              </li>
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="verification" aria-labelledby="verify-title">
-        <div class="shell verify-grid">
-          <div class="section-head">
-            <p class="eyebrow">What verified means</p>
-            <h2 id="verify-title">A matching name is not enough.</h2>
-            <p>Path repair compares class IDs. CLAP and AU conversion also loads the saved preset into the installed VST3 and requires the returned state to match. Ambiguous, missing or incompatible instances stay unchanged.</p>
-          </div>
-          <div class="verify-notes">
-            <div class="note">
-              <h3>It can run installed plugins</h3>
-              <p>For conversion verification, the converter can start the installed VST3 with your account's permissions. Use only projects and plugins you trust. Untick the readback option in the window to check matches without running plugins.</p>
-            </div>
-            <div class="note">
-              <h3>Readback is not playback</h3>
-              <p>Automation mappings, routing and plugin activation still need checking in FL Studio. A new copy is written only when there is an allowed change.</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="section section-download" id="download" aria-labelledby="download-title">
-        <div class="shell download-panel">
+  <section class="chapter wrap" id="what" aria-labelledby="what-title">
+    <div class="chapter-head">
+      <p class="chapter-no" aria-hidden="true">01</p>
+      <h2 id="what-title">What it does</h2>
+    </div>
+    <div class="chapter-grid">
+      <ol class="clauses">
+        <li>
           <div>
-            <p class="eyebrow">Windows x64</p>
-            <h2 id="download-title">Download pluginconverter.</h2>
-            <p class="download-body">Get the latest build from GitHub. Extract the whole archive, keep <code>_internal</code> beside <code>pluginconverter.exe</code>, then drop a project onto it or double-click to review changes first.</p>
-            <div class="actions">
-              <a class="button" href="https://github.com/qo-on/pluginconverter/releases/latest">Download for Windows</a>
-            </div>
-            <p class="fine">The EXE is unsigned, so Windows may show a SmartScreen warning. Projects are processed locally. The converter does not upload them.</p>
+            <h3>Repair version and path</h3>
+            <p>Matches the saved plugin identity to an installed copy and updates the path. Waves WaveShell versions are the common case: the project points at 17.1, the PC has 17.9. A changed class ID stays manual.</p>
           </div>
-          <div class="download-links">
-            <p>Also on GitHub</p>
-            <ul>
-              <li><a href="https://github.com/qo-on/pluginconverter#readme">Documentation</a></li>
-              <li><a href="https://github.com/qo-on/pluginconverter#command-line">Portable CLI for macOS</a></li>
-              <li><a href="https://github.com/qo-on/pluginconverter">Source code</a></li>
-            </ul>
+        </li>
+        <li>
+          <div>
+            <h3>Port to an installed format</h3>
+            <p>Converts a CLAP, AU or VST3 instance to another installed format of the same plugin when exactly one verified candidate exists. Two or more candidates are skipped as ambiguous. VST3 to VST2 is not offered.</p>
           </div>
-        </div>
-      </section>
-    </main>
+        </li>
+        <li>
+          <div>
+            <h3>Verify before writing</h3>
+            <p>The installed target must return the same saved state before a copy is written. Path repair never loads a plugin. State readback is not an audio-equivalence test.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <h3>Write one new copy</h3>
+            <p>The original stays untouched. The suffix depends on what changed: <code> - VST3</code>, <code> - CLAP</code>, <code> - AU</code>, <code> - converted</code>, <code> - relinked</code>, <code> - replacements</code>.</p>
+          </div>
+        </li>
+      </ol>
+      <aside aria-label="Illustrative output">
+        <p class="specimen-label">Illustrative drop output</p>
+        <pre class="log"><span class="log-dim">My Song.flp  |  Scanning this PC for installed plugins...</span>
+Converted 1 plugin(s) to VST3. Repaired 2 plugin path(s). Saved My Song - VST3.flp.
+<span class="log-dim">Missing plugins: 0</span></pre>
+        <p class="footnote">File names and counts are illustrative. Dropping a project on the app writes a new copy only when a verified change applies; the log goes to <code>%LOCALAPPDATA%\pluginconverter\drop.log</code> on Windows and <code>~/Library/Logs/pluginconverter/drop.log</code> on macOS.</p>
+      </aside>
+    </div>
+    <figure class="shot">
+      <img src="assets/desktop-window.png" width="1080" height="640" decoding="async" fetchpriority="high" alt="pluginconverter review window: a sample FL Studio project's plugins with ticked changes, source and destination paths, and the name of the new copy.">
+      <figcaption>The review window. Nothing is written until you press <em>Convert and save copy</em>. The checkbox <code>Run installed plugins to verify saved settings (trusted projects only)</code> is on by default; unticking it skips probe conversions while path repairs and offline adapters still run.</figcaption>
+    </figure>
+  </section>
 
-    <footer class="site-footer">
-      <div class="shell footer-inner">
-        <p class="footer-tagline">pluginconverter for FL Studio. Windows app, macOS CLI.</p>
-        <nav class="footer-nav" aria-label="Footer">
-          <a href="https://github.com/qo-on/pluginconverter">GitHub</a>
-          <a href="https://github.com/qo-on/pluginconverter/releases">Releases</a>
-          <a href="https://github.com/qo-on/pluginconverter#readme">Documentation</a>
-        </nav>
-        <p class="footer-fine">Independent project. Not affiliated with Image-Line.</p>
+  <section class="chapter wrap" id="formats" aria-labelledby="formats-title">
+    <div class="chapter-head">
+      <p class="chapter-no" aria-hidden="true">02</p>
+      <h2 id="formats-title">Formats</h2>
+    </div>
+    <table class="formats">
+      <caption>Directions in 1.0.0. A port needs an installed copy of the same plugin in the target format.</caption>
+      <thead>
+        <tr>
+          <th scope="col">Direction</th>
+          <th scope="col">Windows x64</th>
+          <th scope="col">macOS arm64</th>
+          <th scope="col">Requires</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">CLAP to VST3</th>
+          <td data-label="Windows x64"><span class="state state-ok">Verified</span></td>
+          <td data-label="macOS arm64"><span class="state state-wait">Pending CI</span></td>
+          <td data-label="Requires">Installed VST3 of the same plugin; state readback</td>
+        </tr>
+        <tr>
+          <th scope="row">AU to VST3</th>
+          <td data-label="Windows x64"><span class="state state-ok">Verified</span></td>
+          <td data-label="macOS arm64"><span class="state state-wait">Pending CI</span></td>
+          <td data-label="Requires">Same; the saved AU state is parsed before any plugin runs</td>
+        </tr>
+        <tr>
+          <th scope="row">VST3 to CLAP</th>
+          <td data-label="Windows x64"><span class="state state-ok">Verified</span></td>
+          <td data-label="macOS arm64"><span class="state state-wait">Pending CI</span></td>
+          <td data-label="Requires">Installed CLAP that accepts and returns the state</td>
+        </tr>
+        <tr>
+          <th scope="row">VST3 to AU</th>
+          <td data-label="Windows x64"><span class="state state-off">Not offered</span></td>
+          <td data-label="macOS arm64"><span class="state state-cond">Conditional</span></td>
+          <td data-label="Requires">macOS arm64 only. Offered only when the AU probe ClassInfo state round-trip succeeds at runtime; the instance stays unchanged otherwise.</td>
+        </tr>
+        <tr>
+          <th scope="row">Same format</th>
+          <td data-label="Windows x64"><span class="state state-ok">Verified</span></td>
+          <td data-label="macOS arm64"><span class="state state-ok">Verified</span></td>
+          <td data-label="Requires">Matching identity (VST3 GUID, VST2 ID, CLAP ID, AU component). AU is identity-addressed; only the path changes.</td>
+        </tr>
+        <tr>
+          <th scope="row">VST3 to VST2</th>
+          <td data-label="Windows x64"><span class="state state-off">Not offered</span></td>
+          <td data-label="macOS arm64"><span class="state state-off">Not offered</span></td>
+          <td data-label="Requires">Not shipped in 1.0.0. VST2 remains a same-format source only.</td>
+        </tr>
+      </tbody>
+    </table>
+<p class="footnote">Verified means the installed target returned the saved state, or a path was verified by identity. It is not an audio test. macOS probe ports are implemented and tested in the macOS CI test job (native arm64 round-trip tests); their verification is pending CI.</p>
+  </section>
+
+  <section class="chapter wrap" id="trust" aria-labelledby="trust-title">
+    <div class="chapter-head">
+      <p class="chapter-no" aria-hidden="true">03</p>
+      <h2 id="trust-title">Verification</h2>
+    </div>
+    <div class="notes">
+      <div class="note">
+        <h3>Identity, not a name</h3>
+        <p>Display names never decide. Class IDs, CLAP IDs, VST2 IDs, AU component codes and FL Studio database stubs are compared; an automatic conversion needs exactly one verified installed candidate.</p>
       </div>
-    </footer>
-  </body>
+      <div class="note">
+        <h3>Readback is not playback</h3>
+        <p>With your permission the installed target is loaded in a separate process and must return the exact saved state. That does not prove sound, automation, routing or activation. Check every copy in FL Studio.</p>
+      </div>
+      <div class="note">
+        <h3>Plugins are opt-in</h3>
+        <p>The review window asks before loading anything. Unticking verification skips probe conversions; path repairs and offline adapters still run. Silent drop never shows dialogs. After saving in the window, one warning lists plugins that are still missing in every format.</p>
+      </div>
+      <div class="note">
+        <h3>Local by default</h3>
+        <p>Nothing is uploaded. Every report and log stays on your machine and can contain local paths and installed software details; review them before sharing.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="chapter wrap" id="download" aria-labelledby="download-title">
+    <div class="chapter-head">
+      <p class="chapter-no" aria-hidden="true">04</p>
+      <h2 id="download-title">Download <span class="version">1.0.0</span></h2>
+    </div>
+    <div class="downloads">
+      <article class="download">
+        <h3>Windows x64</h3>
+        <p class="file">pluginconverter-1.0.0-windows-x64.zip</p>
+        <p>Extract the whole archive and keep <code>_internal</code> beside <code>pluginconverter.exe</code>. The EXE is unsigned; Windows may show SmartScreen. Drop a project on the EXE to convert it silently, or double-click it to review changes.</p>
+        <a class="btn" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-windows-x64.zip">Download Windows x64</a>
+      </article>
+      <article class="download">
+        <h3>macOS arm64</h3>
+        <p class="file">pluginconverter-1.0.0-macos-arm64.zip</p>
+        <p>Apple Silicon only. Ad-hoc signed and not notarized. First launch: right-click the app and choose Open, or allow it in System Settings, Privacy &amp; Security, Open Anyway. Drop a project on the app icon, or open the app to review changes.</p>
+        <a class="btn btn-quiet" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-macos-arm64.zip">Download macOS arm64</a>
+      </article>
+    </div>
+    <p class="footnote">Source, portable CLI and checksums are on the <a href="https://github.com/qo-on/pluginconverter/releases/tag/v1.0.0">release page</a>. Guides: <a href="https://github.com/qo-on/pluginconverter#readme">README</a>. No plugins or FL Studio are included.</p>
+  </section>
+</main>
+
+<footer class="colophon">
+  <div class="wrap colophon-row">
+    <div class="colophon-brand">
+      <p class="brand-name">pluginconverter</p>
+      <p class="colophon-note">FL Studio project repair for Windows and macOS.</p>
+    </div>
+    <nav class="colophon-links" aria-label="Project links">
+      <a href="https://github.com/qo-on/pluginconverter">GitHub</a>
+      <a href="https://github.com/qo-on/pluginconverter/releases/latest">Latest release</a>
+      <a href="https://github.com/qo-on/pluginconverter#readme">README</a>
+      <a href="assets/fonts/Inter-LICENSE.txt">Inter font license</a>
+      <a href="assets/THIRD-PARTY-DUBIAS.txt">Third-party notices</a>
+    </nav>
+  </div>
+  <div class="wrap colophon-legal">
+    <p>pluginconverter is an independent tool. Not affiliated with or endorsed by Image-Line. FL Studio is a trademark of Image-Line Software.</p>
+  </div>
+</footer>
+</body>
 </html>

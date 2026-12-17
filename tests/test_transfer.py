@@ -68,11 +68,11 @@ class WorkerTests(unittest.TestCase):
             folders.append(Path(cwd))
             (Path(cwd) / 'plugin.tmp').write_bytes(b'test')
             stdout.write(frames(RAW, b'', struct.pack('<I', 42)))
-            return subprocess.CompletedProcess(command, 0)
+            return 0
 
         original = os.environ.copy()
         with (patch.object(sys, 'frozen', True, create=True), patch.object(sys, 'platform', 'win32'),
-              patch.object(transfer.subprocess, 'run', side_effect=run)):
+              patch.dict(sys.modules, {'worker_desktop': SimpleNamespace(run_isolated=run)})):
             for _ in range(2):
                 self.assertEqual(transfer.readback(PATH, transfer.AUTO_TUNE_CID, RAW, b''), (RAW, b'', [42]))
                 self.assertFalse(folders[-1].exists())

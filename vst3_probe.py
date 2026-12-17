@@ -1,12 +1,15 @@
-"""Windows x64 VST3 state check. Run a trusted plugin in a timed child process only."""
+"""Local VST3 state check on Windows x64 or macOS arm64. Run a trusted plugin in a timed child only."""
 
 import ctypes as C
 from contextlib import ExitStack
 from io import BytesIO
 from pathlib import Path
+import platform
 import sys
 import sysconfig
 from uuid import UUID
+
+import probe_bundle
 
 
 _LIMIT = 64 * 1024 * 1024
@@ -134,7 +137,16 @@ class _Stream(_Interface):
         return 0
 
 
-def _binary(path):
+def capability() -> bool:
+    """True on the platforms where a local VST3 worker can be started."""
+    if sys.platform == 'win32':
+        return sysconfig.get_platform() == 'win-amd64'
+    if sys.platform == 'darwin':
+        return platform.machine().lower() == 'arm64'
+    return False
+
+
+def _windows_binary(path):
     if not isinstance(path, str) or '\0' in path:
         raise ValueError('Invalid VST3 path')
     plugin = Path(path)
@@ -149,6 +161,33 @@ def _binary(path):
             or C.windll.kernel32.GetDriveTypeW(plugin.anchor) not in (2, 3, 6) or not plugin.is_file()):
         raise ValueError('Expected an installed local Windows x64 VST3 binary')
     return plugin
+
+
+def _macos_binary(path):
+    if not isinstance(path, str) or '\0' in path:
+        raise ValueError('Invalid VST3 path')
+    plugin = Path(path)
+    if (not plugin.is_absolute() or plugin.anchor.startswith('\\\\') or '..' in plugin.parts
+            or plugin.suffix.lower() != '.vst3'):
+        raise ValueError('Expected an absolute local VST3 path')
+    binary = probe_bundle.binary_for(plugin, 'VST3', 'macos')
+    if binary is None:
+        raise ValueError('Expected an installed local macOS arm64 VST3 binary')
+    try:
+        arm64 = probe_bundle.check_arch(binary, 'arm64')
+    except ValueError as exc:
+        raise ValueError('Expected an installed local macOS arm64 VST3 binary') from exc
+    if not arm64:
+        raise ValueError('Expected an installed local macOS arm64 VST3 binary')
+    return binary
+
+
+def _binary(path):
+    if sys.platform == 'win32':
+        return _windows_binary(path)
+    if sys.platform == 'darwin':
+        return _macos_binary(path)
+    raise ValueError('Local VST3 validation requires Windows x64 or macOS arm64')
 
 
 def _check_class(factory, cid):
@@ -256,15 +295,41 @@ def _round_trip(dll, cid, component, controller):
 
 def probe(path: str, cid: str, component: bytes, controller: bytes = b'') -> tuple[bytes, bytes, list[int]]:
     """Load a trusted local class once. The parent must compare the returned state bytes."""
-    if sys.platform != 'win32' or sysconfig.get_platform() != 'win-amd64':
-        raise ValueError('Local VST3 validation requires Windows x64')
+    if not capability():
+        raise ValueError('Local VST3 validation requires Windows x64 or macOS arm64')
     if not isinstance(cid, str) or not (identity := UUID(cid)).int:
         raise ValueError('Expected a nonzero VST3 class ID')
     if (not isinstance(component, bytes) or not 0 < len(component) <= _LIMIT
             or not isinstance(controller, bytes) or len(controller) > _LIMIT):
         raise ValueError('Expected nonempty component state and at most 64 MiB per VST3 stream')
     try:
-        dll = C.WinDLL(str(_binary(path)), winmode=0x100 | 0x800)  # Plugin directory and System32.
-        return _round_trip(dll, identity.bytes_le, component, controller)
+        binary = _binary(path)
+        if sys.platform != 'darwin':
+            dll = C.WinDLL(str(binary), winmode=0x100 | 0x800)  # Plugin directory and System32.
+            return _round_trip(dll, identity.bytes_le, component, controller)
+        # macOS arm64: the vtable slots are unchanged under LP64.
+        dll = C.CDLL(str(binary))
+        bundle_entry = getattr(dll, 'bundleEntry', None)
+        entered = False
+        if bundle_entry is not None:
+            try:
+                bundle_entry.restype = C.c_bool
+                bundle_entry.argtypes = [C.c_void_p]
+                # Best effort: ctypes has no CFBundleRef for the plugin's own bundle.
+                bundle_entry(None)
+                entered = True
+            except OSError:
+                entered = False
+        try:
+            return _round_trip(dll, identity.bytes_le, component, controller)
+        finally:
+            bundle_exit = getattr(dll, 'bundleExit', None)
+            if entered and bundle_exit is not None:
+                try:
+                    bundle_exit.restype = C.c_bool
+                    bundle_exit.argtypes = []
+                    bundle_exit()
+                except OSError:
+                    pass
     except OSError as exc:
         raise ValueError(f'Cannot load or query the local VST3: {exc}') from exc

@@ -44,7 +44,7 @@ class RelinkTests(unittest.TestCase):
 
     def test_untrusted_or_unavailable_candidates_create_no_output(self):
         t = self.target | {'name': 'Echo'}
-        for entries in ([], [t, t], [t | {'plugin_id': '1'*32}], [t | {'plugin_id_namespace': None}],
+        for entries in ([], [t | {'plugin_id': '1'*32}], [t | {'plugin_id_namespace': None}],
                         [t | {'binary_exists': False}], [t | {'binary_exists': None}],
                         [t | {'binary_path': str(self.binary.parent / 'missing.vst3')}], [t | {'format': 'CLAP'}]):
             with self.subTest(entries=entries):
@@ -52,6 +52,17 @@ class RelinkTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     port.relink_project(self.source, self.catalog, self.output)
                 self.assertFalse(self.output.exists())
+
+    def test_identical_duplicate_entries_dedupe_to_one_target(self):
+        t = self.target | {'name': 'Echo'}
+        plan = self.plan([t, t])
+        self.assertEqual(plan['jobs'][0]['status'], 'relink_available')
+        self.assertEqual(plan['jobs'][0]['installed_candidates'],
+                         [{'format': 'VST3', 'binary_path': str(self.binary),
+                           'plugin_id': '00112233-4455-6677-8899-AABBCCDDEEFF'}])
+        receipt = port.relink_project(self.source, self.catalog, self.output)
+        self.assertEqual(len(receipt['changes']), 1)
+        self.assertTrue(self.output.exists())
 
     def test_fl_database_identity_and_invalid_stream_fallback(self):
         target = self.target | {'plugin_id_namespace': None, 'source_metadata': 'Echo.nfo'}
@@ -65,6 +76,13 @@ class RelinkTests(unittest.TestCase):
 
     def test_case_variants_of_vst3_share_the_same_ambiguity_gate(self):
         plan = self.plan([self.target, self.target | {'format': 'vst3'}])
+        self.assertEqual(plan['jobs'][0]['status'], 'relink_available')
+        receipt = port.relink_project(self.source, self.catalog, self.output)
+        self.assertEqual(len(receipt['changes']), 1)
+        self.output.unlink()
+        second = self.binary.with_name('Echo second.vst3')
+        second.touch()
+        plan = self.plan([self.target, self.target | {'format': 'vst3', 'binary_path': str(second)}])
         self.assertEqual(plan['jobs'][0]['status'], 'ambiguous_target')
         with self.assertRaisesRegex(ValueError, 'No new paths'):
             port.relink_project(self.source, self.catalog, self.output)

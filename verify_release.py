@@ -63,16 +63,21 @@ def verify(folder):
             log.seek(0)
             text = log.read()
             if (answers.tell() or text.count(b'Scanning this PC for installed plugins') != 2
-                    or text.count(b'No copy created') != 2 or b'Choose an action' in text):
+                    or text.count(b'No compatible changes. No copy created.') != 2
+                    or b'Choose an action' in text):
                 raise ValueError('Dropping projects must scan each one without prompting')
+            if any(path.name == 'drop.log' for path in root.rglob('drop.log')):
+                raise ValueError('Dropping projects must not write drop.log beside the projects')
             log.seek(0)
             log.truncate()
             subprocess.run([program, '--menu'], cwd=root, stdin=answers, stdout=log, check=True, timeout=30)
             log.seek(0)
             text = log.read()
-            if (b'Choose an action' not in text or b'Convert CLAP and AU' not in text
+            if (b'Choose an action' not in text or b'Convert compatible instances' not in text
                     or b'Scanning this PC' in text or b'Saturn' in text):
                 raise ValueError('Opening the converter without a project must show the menu')
+    if any(path.name == 'drop.log' for path in folder.iterdir()):
+        raise ValueError('The release folder must not contain drop.log')
     lines = [f'{sha256(path.read_bytes()).hexdigest()}  {path.name}\n' for path in assets]
     sums.write_text(''.join(lines), encoding='ascii', newline='\n')
     print(''.join(lines))

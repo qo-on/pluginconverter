@@ -1,263 +1,263 @@
 <!doctype html>
-<html lang="ru">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="light dark">
-    <title>pluginconverter: исправление конфликтов версий и форматов плагинов FL Studio</title>
-    <meta name="description" content="pluginconverter исправляет конфликты версий и путей плагинов в проектах FL Studio и преобразует совместимые CLAP и Audio Unit в установленные VST3, сохраняя настройки.">
-    <link rel="canonical" href="https://qo-on.github.io/pluginconverter/ru/">
-    <link rel="alternate" hreflang="en" href="https://qo-on.github.io/pluginconverter/">
-    <link rel="alternate" hreflang="ru" href="https://qo-on.github.io/pluginconverter/ru/">
-    <link rel="alternate" hreflang="x-default" href="https://qo-on.github.io/pluginconverter/">
-    <meta property="og:type" content="website">
-    <meta property="og:title" content="pluginconverter для FL Studio">
-    <meta property="og:description" content="Исправляйте конфликты версий и путей плагинов, преобразуйте совместимые CLAP и AU в VST3 и сохраняйте настройки в новой копии.">
-    <meta property="og:url" content="https://qo-on.github.io/pluginconverter/ru/">
-    <meta property="og:locale" content="ru_RU">
-    <meta property="og:image" content="https://qo-on.github.io/pluginconverter/assets/desktop-window.png">
-    <meta property="og:image:width" content="1080">
-    <meta property="og:image:height" content="640">
-    <meta property="og:image:alt" content="Окно pluginconverter с демонстрационным проектом: отмечены преобразования плагинов в VST3 и исправление пути.">
-    <meta name="twitter:card" content="summary_large_image">
-    <meta name="theme-color" content="#f7f3e9" media="(prefers-color-scheme: light)">
-    <meta name="theme-color" content="#151612" media="(prefers-color-scheme: dark)">
-    <link rel="preload" href="../assets/fonts/inter-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="preload" href="../assets/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="../assets/styles.css">
-    <script>
-      try {
-        const saved = localStorage.getItem("pluginconverter-theme");
-        if (saved === "light" || saved === "dark") {
-          document.documentElement.dataset.theme = saved;
-        }
-      } catch (_error) {}
-    </script>
-    <script src="../assets/site.js" defer></script>
-  </head>
-  <body>
-    <a class="skip-link" href="#main">Перейти к содержимому</a>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>pluginconverter</title>
+<meta name="description" content="Исправляет конфликты версий, путей и форматов плагинов FL Studio. Проверенные изменения записываются в новую копию; оригинал остаётся нетронутым.">
+<link rel="canonical" href="https://qo-on.github.io/pluginconverter/ru/">
+<link rel="alternate" hreflang="en" href="https://qo-on.github.io/pluginconverter/">
+<link rel="alternate" hreflang="ru" href="https://qo-on.github.io/pluginconverter/ru/">
+<link rel="alternate" hreflang="x-default" href="https://qo-on.github.io/pluginconverter/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="pluginconverter">
+<meta property="og:description" content="Исправляет конфликты версий, путей и форматов плагинов FL Studio. Проверенные изменения записываются в новую копию.">
+<meta property="og:url" content="https://qo-on.github.io/pluginconverter/ru/">
+<meta property="og:image" content="https://qo-on.github.io/pluginconverter/assets/desktop-window.png">
+<meta property="og:image:width" content="1080">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Окно проверки pluginconverter: плагины проекта, отмеченные изменения и имя новой копии.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#F2EFE6">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="preload" href="../assets/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/inter-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<script>
+(function(){var t="light";try{var s=localStorage.getItem("pluginconverter-theme");if(s==="light"||s==="dark")t=s;}catch(e){}
+document.documentElement.dataset.theme=t;
+var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",t==="dark"?"#14130F":"#F2EFE6");})();
+</script>
+<link rel="stylesheet" href="../assets/styles.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Перейти к содержимому</a>
 
-    <header class="site-header">
-      <div class="shell header-inner">
-        <a class="wordmark" href="./" aria-label="pluginconverter, начало страницы">
-          pluginconverter
-          <span class="wordmark-note">для FL Studio</span>
-        </a>
-        <nav class="primary-nav" aria-label="Основная навигация">
-          <a href="#functions">Функции</a>
-          <a href="#compatibility">Совместимость</a>
+<header class="masthead">
+  <div class="wrap masthead-row">
+    <a class="brand" href="./" aria-label="pluginconverter, начало страницы">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">pluginconverter</span>
+      <span class="brand-note">для FL Studio</span>
+    </a>
+    <nav class="site-nav" aria-label="Разделы">
+      <a href="#what">Что делает</a>
+      <a href="#formats">Форматы</a>
+      <a href="#trust">Проверка</a>
+      <a href="#download">Скачать</a>
+    </nav>
+    <div class="masthead-tools">
+      <button class="toggle motion-toggle" type="button" data-matrix-toggle aria-pressed="false" hidden>Движение матрицы</button>
+      <button class="toggle" type="button" data-theme-toggle aria-pressed="false" hidden>Тёмная тема</button>
+      <span class="lang" role="group" aria-label="Язык">
+        <a href="../" lang="en" hreflang="en">EN</a>
+        <span aria-hidden="true">/</span>
+        <a href="./" lang="ru" hreflang="ru" aria-current="page">RU</a>
+      </span>
+      <details class="menu">
+        <summary>Меню</summary>
+        <nav aria-label="Меню">
+          <a href="#what">Что делает</a>
+          <a href="#formats">Форматы</a>
+          <a href="#trust">Проверка</a>
           <a href="#download">Скачать</a>
         </nav>
-        <div class="header-actions">
-          <button class="theme-toggle" type="button" data-theme-toggle aria-pressed="false" hidden>Тёмная тема</button>
-          <div class="lang-switch" role="group" aria-label="Язык">
-            <a href="../" lang="en" hreflang="en">EN</a>
-            <a href="./" lang="ru" hreflang="ru" aria-current="page">RU</a>
-          </div>
-        </div>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <section class="hero" id="hero" aria-labelledby="hero-title">
+    <canvas class="hero-matrix" data-matrix-canvas aria-hidden="true"></canvas>
+    <div class="wrap hero-inner">
+    <p class="kicker">Ремонт проектов FL Studio <span>/</span> v1.0.0</p>
+    <h1 class="sign" id="hero-title">plugin-converter</h1>
+    <div class="hero-body">
+      <p class="lead">Исправляет конфликты версий, путей и форматов плагинов FL Studio. Проверенные изменения записываются в новую копию; исходный проект не изменяется.</p>
+      <div class="hero-actions">
+        <a class="btn" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-windows-x64.zip">Скачать для Windows x64</a>
+        <a class="btn btn-quiet" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-macos-arm64.zip">Скачать для macOS arm64</a>
       </div>
-    </header>
+    </div>
+    <dl class="spec-row">
+      <div><dt>Версия</dt><dd>1.0.0</dd></div>
+      <div><dt>Windows</dt><dd>x64 EXE</dd></div>
+      <div><dt>macOS</dt><dd>arm64 .app</dd></div>
+      <div><dt>Сеть</dt><dd>не используется</dd></div>
+    </dl>
+    </div>
+  </section>
 
-    <main id="main">
-      <section class="hero shell" aria-labelledby="hero-title">
-        <div class="signal-band">
-          <div class="signal-matrix-wrap">
-            <canvas class="signal-matrix" data-matrix width="1077" height="180" role="img" aria-label="Анимированная пиксельная матрица с надписью PLUGIN CONVERTER">PLUGIN CONVERTER</canvas>
-            <div class="signal-meta">
-              <span class="signal-caption">Ремонт проектов FL Studio</span>
-              <button class="matrix-toggle" type="button" data-matrix-toggle aria-pressed="false" data-pause-label="Пауза" data-play-label="Продолжить" hidden>Пауза</button>
-            </div>
-            <noscript><p class="matrix-fallback">PLUGIN CONVERTER</p></noscript>
-          </div>
-        </div>
-        <div class="hero-main">
-          <p class="eyebrow">Ремонт проектов FL Studio</p>
-          <h1 id="hero-title">
-            <span>Исправьте конфликт.</span>
-            <span class="accent-line">Сохраните пресет.</span>
-          </h1>
-          <div class="hero-details">
-            <div class="hero-copy">
-              <p class="lead">pluginconverter исправляет конфликты версий и путей плагинов в проектах FL Studio и переводит совместимые экземпляры CLAP и Audio Unit на установленные на компьютере версии VST3. Сохранённые настройки переносятся в новую копию. Исходный файл не изменяется.</p>
-              <div class="actions">
-                <a class="button" href="https://github.com/qo-on/pluginconverter/releases/latest">Скачать для Windows</a>
-                <a class="text-link" href="#functions">Что именно он делает</a>
-              </div>
-            </div>
-            <aside class="hero-facts" aria-label="Что делает pluginconverter">
-              <dl>
-                <dt>Исправляет</dt>
-                <dd>Конфликты версий и путей</dd>
-                <dt>Преобразует</dt>
-                <dd>CLAP + AU → VST3</dd>
-                <dt>Сохраняет</dt>
-                <dd>Настройки плагинов</dd>
-                <dt>Платформы</dt>
-                <dd>Windows-приложение, macOS CLI</dd>
-              </dl>
-            </aside>
-          </div>
-        </div>
-      </section>
-
-      <figure class="product-shot shell">
-        <div class="shot-frame">
-          <img src="../assets/desktop-window.png" width="1080" height="640" decoding="async" fetchpriority="high" alt="Окно pluginconverter с демонстрационным проектом FL Studio: отмечены преобразования CLAP и Audio Unit в VST3 и исправление пути.">
-        </div>
-        <figcaption><strong>Демонстрационный проект в окне программы.</strong> Отметьте преобразования и исправления путей, посмотрите исходный и новый пути, затем сохраните одну новую копию.</figcaption>
-      </figure>
-
-      <section class="section section-functions" id="functions" aria-labelledby="functions-title">
-        <div class="shell how-grid">
-          <div class="section-head">
-            <p class="eyebrow">Реальные функции</p>
-            <h2 id="functions-title">Не просто смена формата.</h2>
-            <p class="how-intro">В проекте может быть несколько разных проблем с плагинами. pluginconverter исправляет те, которые может подтвердить по установленным на компьютере плагинам.</p>
-            <p class="small-note">Окно программы и перетаскивание используют одни и те же проверенные изменения. Текстовое меню открывает операции отдельно.</p>
-          </div>
-          <ol class="steps">
-            <li>
-              <span class="step-index" aria-hidden="true">01</span>
-              <div>
-                <h3>Исправляет конфликты версий и путей</h3>
-                <p>Указывает экземпляру на установленную копию, если совпадает идентификатор класса. Частый случай: старый путь Waves WaveShell, когда в проекте записан 17.1, а на компьютере установлен 17.9. Так же исправляются совпадающие пути VST3, VST2 и CLAP. Формат плагина не меняется, сохранённое состояние не перезаписывается.</p>
-              </div>
-            </li>
-            <li>
-              <span class="step-index" aria-hidden="true">02</span>
-              <div>
-                <h3>Преобразует совместимые CLAP и AU в VST3</h3>
-                <p>Эффекты и инструменты. pluginconverter находит установленный VST3, загружает в него сохранённое состояние и требует, чтобы плагин вернул совпадающие данные процессора, прежде чем записать преобразование. Фиксированного списка брендов нет.</p>
-              </div>
-            </li>
-            <li>
-              <span class="step-index" aria-hidden="true">03</span>
-              <div>
-                <h3>Сохраняет настройки и файлы в новой копии</h3>
-                <p>Копия с пометкой <code> - VST3</code> создаётся, только если есть допустимые изменения. Остальные записи плагинов, аудиофайлы и исходный проект остаются как были.</p>
-              </div>
-            </li>
-            <li>
-              <span class="step-index" aria-hidden="true">04</span>
-              <div>
-                <h3>Проверка, экспорт и ручная замена</h3>
-                <p>Отметьте отдельные изменения в окне программы или через CLI. Можно экспортировать сохранённый пресет VST3. При ручной замене используются настройки из выбранного файла, а не исходный пресет.</p>
-              </div>
-            </li>
-          </ol>
-        </div>
-      </section>
-
-      <section class="section section-compat" id="compatibility" aria-labelledby="compat-title">
-        <div class="shell compat-grid">
-          <div class="section-head">
-            <p class="eyebrow">Направление и платформы</p>
-            <h2 id="compat-title">Исправление на месте. Преобразование в одну сторону.</h2>
-            <p class="lead">Преобразование формата одностороннее. Экземпляр CLAP или Audio Unit может стать установленным VST3. Обратно VST3 в AU или CLAP не преобразуется. Исправление версий и путей работает на месте и не меняет формат плагина.</p>
-            <div class="direction-grid">
-              <div class="direction-item">
-                <p class="direction-label">Преобразование</p>
-                <p class="direction-flow"><span>CLAP + AU</span><span class="flow-arrow" aria-hidden="true">→</span><span>VST3</span></p>
-                <p>Эффекты и инструменты. Состояние сверяется с установленным VST3 до записи.</p>
-              </div>
-              <div class="direction-item">
-                <p class="direction-label">Исправление на месте</p>
-                <p class="direction-flow"><span>VST3 · VST2 · CLAP</span></p>
-                <p>Старые пути и версии привязываются к установленным, если совпадает идентификатор класса. Формат и сохранённые настройки остаются прежними.</p>
-              </div>
-            </div>
-            <div class="platform-grid">
-              <div class="platform-item">
-                <p class="platform-label">Windows x64</p>
-                <h3>Приложение + CLI</h3>
-                <p>Окно, перетаскивание, проверка чтением состояния, исправление путей и экспорт пресетов.</p>
-              </div>
-              <div class="platform-item">
-                <p class="platform-label">macOS</p>
-                <h3>CLI + исходный код</h3>
-                <p>Просмотр проектов, планирование изменений и исправление совпадающих путей без смены формата. Упакованного приложения для macOS нет. Для проверки установленного VST3 чтением и общего преобразования нужен Windows x64.</p>
-              </div>
-            </div>
-          </div>
-          <div class="compat-detail">
-            <h3>Проверено на практике</h3>
-            <p class="fine tested-intro">Это результаты проверок, а не ограничения. Другие совместимые плагины проходят те же проверки.</p>
-            <ul class="tested-list">
-              <li>
-                <h4>FabFilter Pro-Q 4</h4>
-                <p>Эффект CLAP. В тестовом проекте сохранены значения параметров, данные контроллера и метаданные.</p>
-              </li>
-              <li>
-                <h4>Auto-Key</h4>
-                <p>Эффект Audio Unit. Сопоставлен с установленным VST3, настройки сверены чтением состояния.</p>
-              </li>
-              <li>
-                <h4>Waves WaveShell</h4>
-                <p>Старый сохранённый путь WaveShell запланирован к исправлению на установленную версию оболочки по идентификатору класса VST3. Если продукта нет в установленной оболочке, он остаётся без изменений, а отчёт показывает установленные продукты.</p>
-              </li>
-              <li>
-                <h4>Смешанные проекты FL Studio</h4>
-                <p>Записи плагинов, аудиофайлы и существующие записи VST3 остались на месте при записи копии. Проекты, сохранённые на macOS, можно исправить в Windows.</p>
-              </li>
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      <section class="section" id="verification" aria-labelledby="verify-title">
-        <div class="shell verify-grid">
-          <div class="section-head">
-            <p class="eyebrow">Что значит проверка</p>
-            <h2 id="verify-title">Одного совпадения имени недостаточно.</h2>
-            <p>Исправление путей сравнивает идентификаторы классов. При преобразовании CLAP и AU конвертер также загружает сохранённый пресет в установленный VST3 и требует совпадения возвращённого состояния. Неоднозначные, отсутствующие или несовместимые экземпляры остаются без изменений.</p>
-          </div>
-          <div class="verify-notes">
-            <div class="note">
-              <h3>Он может запускать установленные плагины</h3>
-              <p>Для проверки преобразования конвертер может запустить установленный VST3 с правами вашей учётной записи. Используйте только проекты и плагины, которым доверяете. В окне можно снять галочку проверки, чтобы не запускать плагины.</p>
-            </div>
-            <div class="note">
-              <h3>Сверка состояния не проверяет звучание</h3>
-              <p>Автоматизацию, маршрутизацию и активацию плагинов всё ещё нужно проверить в FL Studio. Новая копия создаётся, только если есть допустимые изменения.</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="section section-download" id="download" aria-labelledby="download-title">
-        <div class="shell download-panel">
+  <section class="chapter wrap" id="what" aria-labelledby="what-title">
+    <div class="chapter-head">
+      <p class="chapter-no" aria-hidden="true">01</p>
+      <h2 id="what-title">Что делает</h2>
+    </div>
+    <div class="chapter-grid">
+      <ol class="clauses">
+        <li>
           <div>
-            <p class="eyebrow">Windows x64</p>
-            <h2 id="download-title">Скачайте pluginconverter.</h2>
-            <p class="download-body">Возьмите последнюю сборку на GitHub. Распакуйте архив целиком, оставьте папку <code>_internal</code> рядом с <code>pluginconverter.exe</code>, затем перетащите на EXE проект или дважды щёлкните по нему, чтобы сначала выбрать изменения.</p>
-            <div class="actions">
-              <a class="button" href="https://github.com/qo-on/pluginconverter/releases/latest">Скачать для Windows</a>
-            </div>
-            <p class="fine">У EXE нет цифровой подписи, поэтому Windows может показать предупреждение SmartScreen. Проекты обрабатываются локально. Конвертер их никуда не загружает.</p>
+            <h3>Исправляет версию и путь</h3>
+            <p>Сопоставляет сохранённый идентификатор плагина с установленной копией и обновляет путь. Частый случай: версии WaveShell от Waves, когда проект ссылается на 17.1, а на компьютере установлена 17.9. Изменённый идентификатор класса остаётся ручной задачей.</p>
           </div>
-          <div class="download-links">
-            <p>Ещё на GitHub</p>
-            <ul>
-              <li><a href="https://github.com/qo-on/pluginconverter/blob/main/README.ru.md">Документация</a></li>
-              <li><a href="https://github.com/qo-on/pluginconverter/blob/main/README.ru.md#командная-строка">Портативный CLI для macOS</a></li>
-              <li><a href="https://github.com/qo-on/pluginconverter">Исходный код</a></li>
-            </ul>
+        </li>
+        <li>
+          <div>
+            <h3>Переносит в установленный формат</h3>
+            <p>Преобразует экземпляр CLAP, AU или VST3 в другой установленный формат того же плагина, когда есть ровно один проверенный кандидат. Два и более кандидата пропускаются как неоднозначные. VST3 в VST2 не предлагается.</p>
           </div>
-        </div>
-      </section>
-    </main>
+        </li>
+        <li>
+          <div>
+            <h3>Проверяет до записи</h3>
+            <p>Установленная цель должна вернуть то же сохранённое состояние, прежде чем будет записана копия. Исправление пути плагин не запускает. Сверка состояния не доказывает совпадение звучания.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <h3>Пишет одну новую копию</h3>
+            <p>Оригинал остаётся нетронутым. Суффикс зависит от изменения: <code> - VST3</code>, <code> - CLAP</code>, <code> - AU</code>, <code> - converted</code>, <code> - relinked</code>, <code> - replacements</code>.</p>
+          </div>
+        </li>
+      </ol>
+      <aside aria-label="Пример вывода">
+        <p class="specimen-label">Пример вывода при перетаскивании</p>
+        <pre class="log"><span class="log-dim">My Song.flp  |  Scanning this PC for installed plugins...</span>
+Converted 1 plugin(s) to VST3. Repaired 2 plugin path(s). Saved My Song - VST3.flp.
+<span class="log-dim">Missing plugins: 0</span></pre>
+        <p class="footnote">Имена файлов и счётчики приведены для примера. При перетаскивании проекта на приложение новая копия пишется только при проверенном изменении; журнал находится в <code>%LOCALAPPDATA%\pluginconverter\drop.log</code> в Windows и <code>~/Library/Logs/pluginconverter/drop.log</code> в macOS.</p>
+      </aside>
+    </div>
+    <figure class="shot">
+      <img src="../assets/desktop-window.png" width="1080" height="640" decoding="async" fetchpriority="high" alt="Окно проверки pluginconverter: плагины проекта FL Studio с отмеченными изменениями, исходные и целевые пути и имя новой копии.">
+      <figcaption>Окно проверки. Ничего не записывается, пока вы не нажмёте <em>Convert and save copy</em>. Галочка <code>Run installed plugins to verify saved settings (trusted projects only)</code> включена по умолчанию; если её снять, преобразования с проверкой пропускаются, а исправление путей и офлайн-адаптеры продолжают работать.</figcaption>
+    </figure>
+  </section>
 
-    <footer class="site-footer">
-      <div class="shell footer-inner">
-        <p class="footer-tagline">pluginconverter для FL Studio. Приложение для Windows, CLI для macOS.</p>
-        <nav class="footer-nav" aria-label="Ссылки в подвале">
-          <a href="https://github.com/qo-on/pluginconverter">GitHub</a>
-          <a href="https://github.com/qo-on/pluginconverter/releases">Релизы</a>
-          <a href="https://github.com/qo-on/pluginconverter/blob/main/README.ru.md">Документация</a>
-        </nav>
-        <p class="footer-fine">Независимый проект. Не связан с Image-Line.</p>
+  <section class="chapter wrap" id="formats" aria-labelledby="formats-title">
+    <div class="chapter-head">
+      <p class="chapter-no" aria-hidden="true">02</p>
+      <h2 id="formats-title">Форматы</h2>
+    </div>
+    <table class="formats">
+      <caption>Направления в 1.0.0. Для переноса нужна установленная копия того же плагина в целевом формате.</caption>
+      <thead>
+        <tr>
+          <th scope="col">Направление</th>
+          <th scope="col">Windows x64</th>
+          <th scope="col">macOS arm64</th>
+          <th scope="col">Что нужно</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">CLAP в VST3</th>
+          <td data-label="Windows x64"><span class="state state-ok">Проверено</span></td>
+          <td data-label="macOS arm64"><span class="state state-wait">Ожидает CI</span></td>
+          <td data-label="Что нужно">Установленный VST3 того же плагина; сверка состояния</td>
+        </tr>
+        <tr>
+          <th scope="row">AU в VST3</th>
+          <td data-label="Windows x64"><span class="state state-ok">Проверено</span></td>
+          <td data-label="macOS arm64"><span class="state state-wait">Ожидает CI</span></td>
+          <td data-label="Что нужно">То же; сохранённое состояние AU разбирается до запуска любого плагина</td>
+        </tr>
+        <tr>
+          <th scope="row">VST3 в CLAP</th>
+          <td data-label="Windows x64"><span class="state state-ok">Проверено</span></td>
+          <td data-label="macOS arm64"><span class="state state-wait">Ожидает CI</span></td>
+          <td data-label="Что нужно">Установленный CLAP, который принимает и возвращает состояние</td>
+        </tr>
+        <tr>
+          <th scope="row">VST3 в AU</th>
+          <td data-label="Windows x64"><span class="state state-off">Не предлагается</span></td>
+          <td data-label="macOS arm64"><span class="state state-cond">Условно</span></td>
+          <td data-label="Что нужно">Только macOS arm64. Предлагается, только если при выполнении проходит проверочное чтение состояния AU ClassInfo; иначе экземпляр остаётся без изменений.</td>
+        </tr>
+        <tr>
+          <th scope="row">Тот же формат</th>
+          <td data-label="Windows x64"><span class="state state-ok">Проверено</span></td>
+          <td data-label="macOS arm64"><span class="state state-ok">Проверено</span></td>
+          <td data-label="Что нужно">Совпадающий идентификатор (GUID VST3, ID VST2, ID CLAP, компонент AU). AU адресуется по компоненту; меняется только путь.</td>
+        </tr>
+        <tr>
+          <th scope="row">VST3 в VST2</th>
+          <td data-label="Windows x64"><span class="state state-off">Не предлагается</span></td>
+          <td data-label="macOS arm64"><span class="state state-off">Не предлагается</span></td>
+          <td data-label="Что нужно">Не поставляется в 1.0.0. VST2 остаётся только исходным форматом для исправления пути.</td>
+        </tr>
+      </tbody>
+    </table>
+<p class="footnote">«Проверено» означает, что установленная цель вернула сохранённое состояние либо путь подтверждён по идентификатору. Это не проверка звучания. Проверочные направления для macOS реализованы и проверяются в задании CI macOS (нативные круговые проверки на arm64); их подтверждение ожидает CI.</p>
+  </section>
+
+  <section class="chapter wrap" id="trust" aria-labelledby="trust-title">
+    <div class="chapter-head">
+      <p class="chapter-no" aria-hidden="true">03</p>
+      <h2 id="trust-title">Проверка</h2>
+    </div>
+    <div class="notes">
+      <div class="note">
+        <h3>Идентификатор, а не имя</h3>
+        <p>Отображаемые имена ничего не решают. Сравниваются идентификаторы классов, CLAP, VST2, коды компонентов AU и заглушки базы FL Studio; для автоматического преобразования нужен ровно один проверенный установленный кандидат.</p>
       </div>
-    </footer>
-  </body>
+      <div class="note">
+        <h3>Сверка не проверяет звучание</h3>
+        <p>С вашего разрешения установленная цель загружается в отдельном процессе и должна вернуть то же сохранённое состояние. Это не доказывает звучание, автоматизацию, маршрутизацию или активацию. Проверяйте каждую копию в FL Studio.</p>
+      </div>
+      <div class="note">
+        <h3>Плагины запускаются с разрешения</h3>
+        <p>Окно проверки спрашивает перед запуском. Снятая галочка проверки пропускает преобразования с проверкой; исправление путей и офлайн-адаптеры продолжают работать. При тихом перетаскивании диалогов нет. После сохранения в окне одно предупреждение перечисляет плагины, которых нет ни в одном формате.</p>
+      </div>
+      <div class="note">
+        <h3>Локально по умолчанию</h3>
+        <p>Ничего не загружается в сеть. Все отчёты и журналы остаются на вашем компьютере и могут содержать локальные пути и сведения об установленном ПО; проверяйте их перед публикацией.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="chapter wrap" id="download" aria-labelledby="download-title">
+    <div class="chapter-head">
+      <p class="chapter-no" aria-hidden="true">04</p>
+      <h2 id="download-title">Скачать <span class="version">1.0.0</span></h2>
+    </div>
+    <div class="downloads">
+      <article class="download">
+        <h3>Windows x64</h3>
+        <p class="file">pluginconverter-1.0.0-windows-x64.zip</p>
+        <p>Полностью распакуйте архив и оставьте <code>_internal</code> рядом с <code>pluginconverter.exe</code>. EXE без подписи; Windows может показать SmartScreen. Перетащите проект на EXE для тихого преобразования или дважды щёлкните по нему, чтобы проверить изменения.</p>
+        <a class="btn" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-windows-x64.zip">Скачать Windows x64</a>
+      </article>
+      <article class="download">
+        <h3>macOS arm64</h3>
+        <p class="file">pluginconverter-1.0.0-macos-arm64.zip</p>
+        <p>Только Apple Silicon. Подпись ad-hoc, без нотарификации. При первом запуске щёлкните по приложению правой кнопкой и выберите Open или разрешите запуск в «Системные настройки» &gt; «Конфиденциальность и безопасность» &gt; «Всё равно открыть». Перетащите проект на значок приложения или откройте приложение, чтобы проверить изменения.</p>
+        <a class="btn btn-quiet" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-macos-arm64.zip">Скачать macOS arm64</a>
+      </article>
+    </div>
+    <p class="footnote">Исходный код, портативный CLI и контрольные суммы находятся на <a href="https://github.com/qo-on/pluginconverter/releases/tag/v1.0.0">странице релиза</a>. Инструкция: <a href="https://github.com/qo-on/pluginconverter/blob/main/README.ru.md">README по-русски</a>. Плагины и FL Studio не входят в комплект.</p>
+  </section>
+</main>
+
+<footer class="colophon">
+  <div class="wrap colophon-row">
+    <div class="colophon-brand">
+      <p class="brand-name">pluginconverter</p>
+      <p class="colophon-note">Ремонт проектов FL Studio для Windows и macOS.</p>
+    </div>
+    <nav class="colophon-links" aria-label="Ссылки проекта">
+      <a href="https://github.com/qo-on/pluginconverter">GitHub</a>
+      <a href="https://github.com/qo-on/pluginconverter/releases/latest">Последний релиз</a>
+      <a href="https://github.com/qo-on/pluginconverter/blob/main/README.ru.md">README</a>
+      <a href="../assets/fonts/Inter-LICENSE.txt">Лицензия шрифта Inter</a>
+      <a href="../assets/THIRD-PARTY-DUBIAS.txt">Уведомления о сторонних компонентах</a>
+    </nav>
+  </div>
+  <div class="wrap colophon-legal">
+    <p>pluginconverter: независимый инструмент. Не связан с Image-Line и не одобрен ею. FL Studio: товарный знак Image-Line Software.</p>
+  </div>
+</footer>
+</body>
 </html>

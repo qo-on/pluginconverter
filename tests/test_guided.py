@@ -112,13 +112,16 @@ class GuidedTests(unittest.TestCase):
         with zipfile.ZipFile(dest) as archive:
             self.assertEqual(archive.read('sample.wav'), b'untouched')
 
-    def test_no_conversion_means_no_path_only_copy_or_export(self):
+    def test_path_only_drop_writes_relinked_copy(self):
         self.project.write_bytes(synthetic_flp(saved(clean(VST3) | {53: STATE})))
-        before = set(self.project.parent.iterdir())
+        before = self.project.read_bytes()
         status, log, errors, scans = self.launch(self.project)
         self.assertEqual((status, errors, scans), (0, '', 1))
-        self.assertIn('No copy created', log)
-        self.assertEqual(set(self.project.parent.iterdir()), before)
+        self.assertIn('Repaired 1 plugin path(s)', log)
+        self.assertIn('Demo - relinked.flp', log)
+        self.assertEqual(self.project.read_bytes(), before)
+        self.assertTrue(self.output.exists())
+        self.assertIn(str(self.binary).encode(), self.output.read_bytes())
 
     def test_distinct_non_latin_product_names_do_not_match(self):
         self.install()
@@ -203,3 +206,160 @@ class GuidedTests(unittest.TestCase):
             main.assert_called_once_with(['convert', str(self.project), '-o', str(self.output)])
             self.assertEqual(self.launch('--vst3-worker')[0], 7)
             main.assert_called_with(['--vst3-worker'])
+
+
+class GuidedPlanContractTests(unittest.TestCase):
+    """guided() against a hand-built plan v2: wrapped reviewed entries, prompts and suffixes."""
+
+    def setUp(self):
+        self.project = Path('Demo.flp')
+        self.catalog = {'plugins': [], 'warnings': []}
+        self.report = {'projects_found': 1, 'projects': [{
+            'event_stream': {'byte_identical_round_trip': True},
+            'flp_sha256': 'a' * 64,
+            'native_plugins': [],
+        }]}
+
+    def option(self, mode='installed_vst3', format='VST3'):
+        return {'mode': mode, 'binary_path': '/Plugins/Echo.vst3', 'cid': 'CID', 'format': format}
+
+    def job(self, event, action, status, target_format=None, option=None, requires_readback=False):
+        wrapper = {'event_index': event, 'role': 'Effects', 'wrapper_version': 12}
+        return {'source_plugin': 'Echo', 'source_format': 'CLAP', 'source_path': '/Mac/Echo.clap',
+                'status': status, 'reason': f'{status} reason', 'action': action,
+                'target_format': target_format, 'target_candidates': [option] if option else [],
+                'requires_readback': requires_readback, 'wrapper': wrapper}
+
+    def run_guided(self, jobs, answers, receipt=None):
+        counts = {}
+        for job in jobs:
+            counts[job['status']] = counts.get(job['status'], 0) + 1
+        plan = {'plan_version': 2, 'jobs': jobs, 'status_counts': counts}
+        receipt = receipt or {'skipped': [], 'format_changes': 1,
+                              'copy': {'output': 'C:/x/Demo.flp'}, 'output': 'C:/x/Demo.flp'}
+        with (patch.object(console, 'check_project'),
+              patch.object(console, 'default_database', return_value=None),
+              patch.object(console.port, 'scan_local', return_value=self.catalog),
+              patch.object(console.port, 'report_for', return_value=self.report),
+              patch.object(console.port, 'conversion_plan', return_value=plan),
+              patch.object(console.port, 'relink_project', return_value=receipt) as relink,
+              patch('builtins.input', side_effect=answers),
+              redirect_stdout(io.StringIO()) as out):
+            console.guided(self.project)
+        return out.getvalue(), relink
+
+    def test_offline_conversion_reviews_wrapped_option_and_uses_vst3_suffix(self):
+        option = self.option('saturn_2', 'VST3')
+        job = self.job(5, 'convert', 'conversion_available', 'VST3', option)
+        receipt = {'skipped': [], 'format_changes': 1,
+                   'copy': {'output': 'C:/x/Demo - VST3.flp'}, 'output': 'C:/x/Demo - VST3.flp'}
+        text, relink = self.run_guided([job], ['y', 'y'], receipt=receipt)
+        self.assertIn('Can convert to VST3 with saved preset', text)
+        self.assertEqual(relink.call_args.args[0], self.project)
+        self.assertEqual(relink.call_args.args[1], self.catalog)
+        self.assertEqual(relink.call_args.args[2].name, 'Demo - VST3.flp')
+        kwargs = relink.call_args.kwargs
+        self.assertEqual(kwargs['reviewed'], {5: {'option': option, 'target_format': 'VST3'}})
+        self.assertTrue(kwargs['convert'])
+        self.assertFalse(kwargs['try_installed'])
+        self.assertFalse(kwargs['embed_auto_tune'])
+        self.assertEqual(kwargs['target_format'], 'auto')
+        self.assertEqual(kwargs['expected_flp'], 'a' * 64)
+        self.assertIn('Saved C:/x/Demo - VST3.flp. Format changes: 1.', text)
+
+    def test_probe_conversion_asks_for_readback_and_wraps_target_format(self):
+        option = self.option('installed_clap', 'CLAP')
+        job = self.job(6, 'convert', 'state_test_required', 'CLAP', option, requires_readback=True)
+        text, relink = self.run_guided([job], ['y', 'y'])
+        self.assertIn('Test preset with installed plugin and convert to CLAP', text)
+        self.assertEqual(relink.call_args.args[2].name, 'Demo - CLAP.flp')
+        kwargs = relink.call_args.kwargs
+        self.assertEqual(kwargs['reviewed'], {6: {'option': option, 'target_format': 'CLAP'}})
+        self.assertTrue(kwargs['try_installed'])
+        self.assertTrue(kwargs['convert'])
+        self.assertFalse(kwargs['embed_auto_tune'])
+
+    def test_mixed_target_formats_use_converted_suffix(self):
+        option_vst3 = self.option('installed_vst3', 'VST3')
+        option_clap = self.option('installed_clap', 'CLAP')
+        jobs = [self.job(5, 'convert', 'state_test_required', 'VST3', option_vst3, requires_readback=True),
+                self.job(6, 'convert', 'state_test_required', 'CLAP', option_clap, requires_readback=True)]
+        text, relink = self.run_guided(jobs, ['y', 'y'])
+        self.assertEqual(relink.call_args.args[2].name, 'Demo - converted.flp')
+        reviewed = relink.call_args.kwargs['reviewed']
+        self.assertEqual(reviewed[5]['target_format'], 'VST3')
+        self.assertEqual(reviewed[6]['target_format'], 'CLAP')
+
+    def test_declined_probe_creates_no_copy(self):
+        option = self.option('installed_vst3', 'VST3')
+        job = self.job(5, 'convert', 'state_test_required', 'VST3', option, requires_readback=True)
+        text, relink = self.run_guided([job], ['n'])
+        relink.assert_not_called()
+        self.assertIn('No eligible changes selected. No project copy created.', text)
+
+    def test_relink_only_uses_relinked_suffix_and_empty_reviewed(self):
+        job = self.job(5, 'relink', 'relink_available')
+        text, relink = self.run_guided([job], ['y'])
+        self.assertIn('Can relink', text)
+        self.assertEqual(relink.call_args.args[2].name, 'Demo - relinked.flp')
+        kwargs = relink.call_args.kwargs
+        self.assertEqual(kwargs['reviewed'], {})
+        self.assertFalse(kwargs['convert'])
+        self.assertFalse(kwargs['try_installed'])
+
+    def test_conversion_with_relink_keeps_format_suffix(self):
+        option = self.option('saturn_2', 'VST3')
+        jobs = [self.job(5, 'convert', 'conversion_available', 'VST3', option),
+                self.job(6, 'relink', 'relink_available')]
+        text, relink = self.run_guided(jobs, ['y', 'y'])
+        self.assertEqual(relink.call_args.args[2].name, 'Demo - VST3.flp')
+        self.assertEqual(relink.call_args.kwargs['reviewed'],
+                         {5: {'option': option, 'target_format': 'VST3'}})
+        self.assertTrue(relink.call_args.kwargs['convert'])
+
+    def test_auto_tune_embedding_is_offline_embeddable(self):
+        option = self.option('installed_vst3', 'VST3')
+        option['can_embed_auto_tune'] = True
+        job = self.job(5, 'convert', 'state_test_required', 'VST3', option, requires_readback=True)
+        text, relink = self.run_guided([job], ['y', 'y'])
+        self.assertIn('Experimental Auto-Tune Pro AU transfer', text)
+        self.assertIn('This skips the installed plugin readback test.', text)
+        kwargs = relink.call_args.kwargs
+        self.assertEqual(kwargs['reviewed'], {5: {'option': option, 'target_format': 'VST3'}})
+        self.assertTrue(kwargs['embed_auto_tune'])
+        self.assertFalse(kwargs['try_installed'])
+
+    def test_output_suffix_precedence(self):
+        suffix = console._output_suffix
+        self.assertEqual(suffix({'VST3'}), ' - VST3')
+        self.assertEqual(suffix({'CLAP'}), ' - CLAP')
+        self.assertEqual(suffix({'AU'}), ' - AU')
+        self.assertEqual(suffix({'VST3', 'CLAP'}), ' - converted')
+        self.assertEqual(suffix(set(), relink=True), ' - relinked')
+        self.assertEqual(suffix(set(), templates=True), ' - replacements')
+        self.assertEqual(suffix(set()), '')
+        self.assertEqual(suffix({'VST3'}, relink=True, templates=True), ' - VST3')
+
+
+class MenuContractTests(unittest.TestCase):
+    def test_menu_text_and_choice_one_calls_convert_project(self):
+        calls = []
+        with (patch('builtins.input', side_effect=['1', 'Demo.flp', '0']),
+              patch.object(console, 'convert_project', side_effect=calls.append) as convert,
+              redirect_stdout(io.StringIO()) as out):
+            self.assertEqual(console.menu(), 0)
+        text = out.getvalue()
+        self.assertIn(f'pluginconverter {console.port.VERSION}  |  FL Studio projects', text)
+        self.assertIn('1  Convert compatible instances to installed formats and repair plugin paths', text)
+        self.assertIn('2  Review plugin matches without saving', text)
+        self.assertIn('3  Repair paths without changing formats', text)
+        self.assertIn('4  Export saved VST3 presets', text)
+        self.assertIn('5  Choose conversions and replacements manually', text)
+        self.assertIn('0  Exit', text)
+        self.assertIn('Conversion can run installed plugins. Use trusted projects and plugins only.', text)
+        convert.assert_called_once()
+        self.assertEqual(calls[0].name, 'Demo.flp')
+
+
+if __name__ == '__main__':
+    unittest.main()

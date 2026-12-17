@@ -131,7 +131,22 @@ class ConvertTests(unittest.TestCase):
         with patch.object(transfer, 'readback') as probe:
             self.assertIsNone(self.convert(try_installed=True, reviewed={})['copy'])
             self.catalog['plugins'] *= 2
-            self.assertIsNone(self.convert(try_installed=True)['copy'])
+            plan = port.conversion_plan(port.report_for(self.src, catalog=self.catalog), 'auto')
+            self.assertEqual(plan['jobs'][0]['status'], 'state_test_required')
+            self.assertEqual(len(plan['jobs'][0]['installed_candidates']), 1)
+            self.assertIsNone(self.convert(try_installed=True, reviewed={})['copy'])
+            self.catalog['plugins'].pop()
+            second = self.root / 'Auto-Tune Pro copy.vst3'
+            second.touch()
+            fields = clean(VST3) | {50: struct.pack('<4I', 7, 0, 0, 0), 52: UUID(transfer.AUTO_TUNE_CID).bytes_le,
+                                    54: b'Auto-Tune Pro', 55: str(second).encode()}
+            second.with_suffix('.fst').write_bytes(synthetic_flp(stub(fields)))
+            self.catalog['plugins'].append(dict(self.catalog['plugins'][0], binary_path=str(second),
+                                                source_metadata=str(second.with_suffix('.nfo'))))
+            ambiguous = self.convert(try_installed=True)
+            self.assertIsNone(ambiguous['copy'])
+            self.assertEqual(len(ambiguous['skipped']), 1)
+            self.assertIn('Multiple', ambiguous['skipped'][0]['reason'])
             self.catalog['plugins'].pop()
             self.catalog['plugins'][0]['plugin_id'] = 'A' * 32
             self.assertIsNone(self.convert(try_installed=True)['copy'])

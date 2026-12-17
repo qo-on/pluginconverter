@@ -108,9 +108,9 @@ class Wrapper:
         }
 
     def replace_path(self, path: str) -> bytes:
-        if self.format == 'AU':
-            raise ValueError('Audio Units require a preset conversion')
-        suffixes = {'VST3': ('.vst3',), 'VST2': ('.vst', '.dll', '.so'), 'CLAP': ('.clap',)}
+        if self.format == 'AU' and 55 not in self.fields:
+            raise ValueError('Audio Unit wrapper has no path field')
+        suffixes = {'VST3': ('.vst3',), 'VST2': ('.vst', '.dll', '.so'), 'CLAP': ('.clap',), 'AU': ('.component',)}
         if not path.lower().endswith(suffixes[self.format]) or '\x00' in path:
             raise ValueError('A path relink must keep the plugin format')
         raw = path.encode('utf-8')

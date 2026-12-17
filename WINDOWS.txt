@@ -1,42 +1,108 @@
-pluginconverter 0.5.1 preview for Windows x64
+pluginconverter 1.0.0 for Windows x64
 
 Extract the full ZIP. Keep _internal beside pluginconverter.exe.
 
 DROP one or more .flp, .fst or .zip files onto the EXE. It handles each
 file separately and scans a fresh local plugin catalog for each one. It
-converts CLAP and AU instances, repairs verified plugin paths in the
-same new copy, and saves the result marked " - VST3" beside each source.
-Conversion is universal: any plugin is handled the same way, with no
-allow-list of brands. Originals stay unchanged. If nothing can be
-converted, no output file is created.
+converts compatible instances to installed formats of the same plugin and
+repairs verified plugin paths in the same new copy. The packaged EXE is
+built with a hidden console: no console window, prompts or dialogs
+appear. Readback workers run without a window, on a private isolated
+desktop, and time out after 20 seconds; a failed or timed-out check is
+skipped and the instance stays unchanged.
+
+A new copy is written beside the source whenever any conversion or path
+repair applies, including path-only repairs. The copy is marked:
+
+  " - VST3"          one target format: VST3
+  " - CLAP"          one target format: CLAP
+  " - AU"            one target format: AU
+  " - converted"     mixed target formats
+  " - relinked"      path-only repairs
+  " - replacements"  manual templates
+
+Originals stay unchanged. When nothing can be changed, no copy is created
+and the drop reports "No compatible changes. No copy created." Progress,
+missing counts and errors go to %LOCALAPPDATA%\pluginconverter\drop.log.
+Missing plugins are written there as "Missing plugins: N" lines; the drop
+never opens a dialog.
 
 DOUBLE-CLICK pluginconverter.exe to open the desktop window. It lists
-every plugin instance with a checkmark:
+every plugin instance with a checkmark and a format-aware action:
 
-  [x] Convert to VST3          FabFilter Saturn 2   Insert 1, slot 7
-  [x] Repair path              Auto-Key             Insert 0, slot 1
-  [ ] Already linked           Auto-Tune Pro        Insert 3, slot 1
-  [ ] No installed match       Waves Tune Real-Time Insert 1, slot 1
+  [x] Convert to VST3 + readback test           FabFilter Pro-Q 4
+  [x] Convert to VST3 (offline preset adapter)  FabFilter Saturn 2
+  [x] Repair path                               Waves WaveShell1-VST3
+  [ ] Already linked                            Auto-Tune Pro
+  [ ] Needs readback                            Ozone 12
 
-Tick the changes you want and press "Convert and save copy". Click a
-checkmark or select a row and press Space to toggle it. Check all and
+Tick the changes you want and press "Convert and save copy". The
+button reads "Repair paths and save copy" when the list has only
+path-repair rows, and "Save copy" otherwise. Click a checkmark or
+select a row and press Space to toggle it. Check all and
 Check none are next to the list. The lower panel shows the full source
-and destination paths for the selected row.
+and destination paths for the selected row, the saved and installed
+versions, the operation, the verification and the installed formats.
 
 The window never modifies the original project. The copy is written
 beside it, with a numbered name if a copy already exists. A project is
 only saved when at least one ticked row can be applied.
 
-The "Run installed VST3 plugins" tick is on by default. CLAP and AU
-preset transfers run the matched installed VST3 to verify its
-processor-state readback. This executes plugin code. Only use projects
-and plugin installations you trust. Untick it to refuse those checks;
-such rows are then not written. Built-in Saturn 2 and Pro-Q 4 transfers
-are optional shortcuts and do not need it.
+The checkbox "Run installed plugins to verify saved settings (trusted projects only)" is on by default. Readback and probe conversions run installed plugins to check that they return the saved settings. This executes plugin code. Only use projects and plugin installations you trust. Untick the checkbox to skip probe conversions; path repairs and offline preset adapters still run, and unticking is not a save-blocking error. A failed check leaves the instance unchanged.
 
-Missing, ambiguous, unverified or incompatible instances stay unchanged
-and appear without a checkmark. The window never substitutes a match
-based on an unverified filename.
+AUTOMATIC MODE. Drop and the default "auto" target use the same policy:
+
+  1. Same-format exact identity is tried first, counting only targets
+     that are actually installed: an existing local binary, a valid local
+     path and a matching role. One such copy means relink, or "Already
+     linked". Two or more copies are ambiguous and the instance is
+     skipped. A same-format copy with a different class identity is never
+     an automatic target.
+  2. Otherwise installed other-format copies of the same plugin are
+     collected when the direction is supported, the binary is local and
+     the identity is verified. Exactly one verified candidate in total is
+     converted, using installed-plugin readback or an offline preset
+     adapter. Zero candidates leave the instance blocked. Two or more are
+     skipped as ambiguous: "Multiple installed CLAP candidates." when they
+     share one format, or for example "Multiple installed formats: AU,
+     CLAP" across formats. No format is preferred automatically.
+  3. --to-format allows an explicit choice, and the review window shows
+     the automatic proposal for each instance and lets you tick or untick
+     it. An explicit target that differs from the source format overrides
+     the same-format-first rule.
+  4. Version hints, such as the Waves XML PluginVersion or the path
+     basename compared with the catalog, are informational only.
+
+DIRECTIONS. Verified on Windows x64: CLAP to VST3, AU to VST3 and VST3
+to CLAP. VST3 to AU is not offered on Windows; it is macOS arm64 only and
+conditional there. VST3 to VST2 is not offered. CLAP to AU, AU to CLAP,
+AUv3, AAX and LV2 are not offered. Same-format path repair covers VST3
+GUID, VST2 unique ID, CLAP ID and AU component identity. A pathless AU is
+already linked; a pathful AU rewrites field 55 at its real path position.
+Only the path changes and saved state is not rewritten. Version repair is
+a relink to an installed copy with the same class ID; the saved version
+is only a hint. A changed class ID stays manual.
+
+MISSING PLUGINS. After saving in the opened window, if some plugins have
+no installed copy in any supported format, the window shows the warning
+"Some plugins are still missing". It lists "Still missing outright (not
+installed in any format)" for missing plugins and "Installed but left
+unchanged (not missing)" for the others, and adds that the copy keeps
+these plugins as they were, that
+you should install the missing plugins, run the converter again on the
+original project and check sound, automation and routing in FL Studio.
+Installed-but-unchanged plugins are not missing and do not trigger the
+warning. If no plugin is missing, the window shows "New copy saved".
+Silent drop never opens a dialog and only logs the missing counts.
+
+WAVES. Waves projects often save an older WaveShell than the installed
+one, such as WaveShell1-VST3 17.1 in the project and WaveShell1-VST3 17.9
+on the PC. The class ID is stable across these versions, so every
+installed Waves product is relinked to your WaveShell, including when the
+FL Studio database does not list the product but its installed bundle is
+on disk. A Waves product that is not in your WaveShell stays unchanged,
+and the window says which products are installed. Only the WaveShell path
+changes.
 
 The text menu remains available for keyboard and script use:
 
@@ -47,28 +113,21 @@ The text menu remains available for keyboard and script use:
 
 Text menu options:
 
-  1  Convert CLAP and AU, and repair exact plugin paths
-  2  Preview plugin matches. Does not launch plugins or change files
-  3  Repair matching plugin paths without changing formats
+  1  Convert compatible instances to installed formats and repair plugin paths
+  2  Review plugin matches without saving
+  3  Repair paths without changing formats
   4  Export saved VST3 presets
-  5  Choose conversions or replacements manually
+  5  Choose conversions and replacements manually
 
-Press 0 to exit.
+Press Enter at the path prompt to reuse the previous project. Press 0 to
+exit.
 
-Matching is universal and uses VST3 moduleinfo.json metadata or a matching
-identity in FL Studio's Installed database, plus one local VST3 candidate.
-The VST3 must return compatible processor state. A matching name alone is
-insufficient. No list of supported plugin brands exists; any plugin whose
-installed VST3 passes this check can be converted.
-
-Waves projects often save an older WaveShell than the installed one, such
-as WaveShell1-VST3 17.1 in the project and WaveShell1-VST3 17.9 on the PC.
-The class ID is stable across these versions, so every installed Waves
-product is relinked to your WaveShell. A Waves product that is not in your
-WaveShell stays unchanged, and the window says which products are installed.
-
-The CLI convert command remains available. For options, open PowerShell
-here and run .\pluginconverter.exe --help.
+The CLI convert and plan commands remain available. They accept
+--to-format auto|vst3|clap (default auto, case-insensitive). For options,
+open PowerShell here and run .\pluginconverter.exe --help.
 
 Check the converted copy in FL Studio. Review sound, automation, routing
-and save/reopen behavior. No plugins or FL Studio are included.
+and save/reopen behavior. A state readback is not an audio test. No
+plugins or FL Studio are included. pluginconverter is an independent tool,
+not affiliated with or endorsed by Image-Line. FL Studio is a trademark
+of Image-Line Software.

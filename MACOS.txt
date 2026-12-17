@@ -1,0 +1,82 @@
+pluginconverter 1.0.0 for macOS arm64
+
+Requires an Apple Silicon Mac and macOS 11 or later.
+
+Unzip pluginconverter-1.0.0-macos-arm64.zip and move pluginconverter.app
+to Applications. The app is ad-hoc signed and not notarized. On first
+launch, right-click the app and choose Open, or allow it in System
+Settings > Privacy & Security > Open Anyway.
+
+DROP one or more .flp, .fst or .zip files onto the app icon. The app
+scans installed plugins, converts compatible instances to installed
+formats of the same plugin, repairs verified plugin paths, writes a new
+copy beside the source and quits without opening a window. The copy is
+marked " - VST3", " - CLAP" or " - AU" for one target format,
+" - converted" for mixed targets, " - relinked" for path-only repairs
+and " - replacements" for manual templates. Originals stay unchanged.
+When nothing can be changed, no copy is created. Progress, missing
+counts and errors go to ~/Library/Logs/pluginconverter/drop.log.
+
+LAUNCH the app normally to open the review window. Every plugin instance
+appears with a checkmark and a format-aware action, such as "Convert to
+VST3 + readback test", "Convert to VST3 (offline preset adapter)",
+"Repair path", "Already linked" or "Needs readback". Tick the changes you
+want, review the saved and installed versions, the operation, the
+verification and the installed formats in the lower panel, then press
+"Convert and save copy". The button reads "Repair paths and save copy"
+when the list has only path-repair rows, and "Save copy" otherwise.
+Check all and Check none are next to the list.
+A drop that arrives while the review window is empty and untouched closes
+that window and continues silently. A drop while a project is open runs
+silently in the background and updates the status line.
+
+The checkbox "Run installed plugins to verify saved settings (trusted projects only)" is on by default. Readback and probe conversions run installed plugins to check that they return the saved settings. This executes plugin code. Only use projects and plugin installations you trust. Untick the checkbox to skip probe conversions; path repairs and offline preset adapters still run, and unticking is not a save-blocking error. A failed check, a timeout or a missing plugin binary leaves the instance unchanged.
+
+FORMAT SUPPORT ON macOS arm64:
+
+  Same-format repair   VST3 GUID, VST2 unique ID, CLAP ID and AU
+                       component identity. A pathless AU is already
+                       linked; a pathful AU rewrites field 55 at its real
+                       path position. Only the path changes and saved
+                       state is not rewritten.
+  CLAP to VST3         Implemented. A native arm64 round-trip test
+  AU to VST3           (tests/test_macos_native.py) runs in the macOS CI
+  VST3 to CLAP         test job; verification is pending that CI run.
+  VST3 to AU           macOS arm64 only, conditional: offered only when
+                       the AU probe ClassInfo state round-trip succeeds
+                       at runtime (fail closed). It is not offered on
+                       Windows and is not claimed as verified; macOS
+                       probe conversions have native arm64 round-trip
+                       tests in the macOS CI test job and remain pending
+                       verification.
+  VST3 to VST2         Not offered.
+  CLAP to AU, AU to CLAP, AUv3, AAX and LV2 are not offered.
+
+The automatic mode tries a same-format installed copy first, counting
+only targets that are actually installed. Otherwise it converts when
+exactly one installed other-format copy of the same plugin is verified,
+with no automatic format preference; two or more candidates are skipped
+as ambiguous ("Multiple installed CLAP candidates." for one format, or
+for example "Multiple installed formats: AU, CLAP" across formats). The
+review window shows the automatic proposal for each instance and lets
+you tick or untick it; use --to-format on the command line to make an
+explicit format choice where needed. Version hints are informational
+only.
+
+macOS cannot isolate a plugin's own dialogs during silent readback, so a
+plugin may show its own window. Readback state is not an audio test.
+
+In the opened review window, after saving, the warning "Some plugins are
+still missing" appears only when a plugin has no installed copy in any
+supported format. Installed-but-unchanged plugins are a separate group
+and do not trigger it. Silent drop never opens a dialog and, when
+plugins are missing, writes "Missing plugins: N" lines to the log.
+
+The packaged app also accepts command line options, for example
+pluginconverter.app/Contents/MacOS/pluginconverter --help, --version and
+--licenses.
+
+Check the converted copy in FL Studio. Review sound, automation, routing
+and save/reopen behavior. No plugins or FL Studio are included.
+pluginconverter is an independent tool. Not affiliated with or endorsed
+by Image-Line. FL Studio is a trademark of Image-Line Software.
