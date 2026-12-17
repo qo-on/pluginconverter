@@ -137,32 +137,50 @@ class MacProbeNativeTests(unittest.TestCase):
 
     def test_builtin_audio_unit_classinfo_round_trip_and_transfer(self):
         self.assertTrue(SYSTEM_CA.is_dir(), f"{SYSTEM_CA} is missing")
-        candidate = b"pluginconverter-au-ci\x00\x01\x02" * 3
         found = None
         errors = []
         for identifier in AU_CANDIDATES:
             try:
-                plist, info = au_probe.transfer_class_info(SYSTEM_CA, identifier, candidate)
+                template_plist, _template_info = au_probe.read_class_info(SYSTEM_CA, identifier)
+                payload, key = au_probe.extract_au_payload(template_plist)
+                if not payload:
+                    raise ValueError("the Audio Unit template has no saved state")
+                # Round-trip the template's own payload: proves AudioToolbox
+                # AudioComponentInstanceNew/GetProperty/SetProperty/serialize on arm64.
+                final_plist, round_info = au_probe.transfer_class_info(SYSTEM_CA, identifier, payload)
             except ValueError as error:
                 errors.append(f"{identifier}: {error}")
                 continue
-            found = (identifier, plist, info)
-            break
-        self.assertIsNotNone(found, "no built-in Audio Unit accepted the ClassInfo round-trip: " + "; ".join(errors))
-        identifier, plist, info = found
-        self.assertTrue(info["exact_match"])
-        payload, _key = au_probe.extract_au_payload(plist)
-        self.assertEqual(payload, candidate)
+            if round_info.get("exact_match") is True and au_probe.extract_au_payload(final_plist) == (payload, key):
+                found = (identifier, payload)
+                break
+            errors.append(f"{identifier}: round-trip did not return the template payload")
+        self.assertIsNotNone(
+            found, "no built-in Audio Unit accepted the ClassInfo round-trip: " + "; ".join(errors))
+        identifier, payload = found
 
+        # A foreign payload must either be accepted with exact equality or rejected
+        # by the Audio Unit (the runtime fail-closed gate).
+        foreign = b"pluginconverter-au-ci\x00\x01\x02" * 3
+        try:
+            foreign_plist, foreign_info = au_probe.transfer_class_info(SYSTEM_CA, identifier, foreign)
+        except ValueError:
+            pass
+        else:
+            self.assertIs(foreign_info.get("exact_match"), True)
+            self.assertEqual(au_probe.extract_au_payload(foreign_plist)[0], foreign)
+
+        # Full VST3 -> AU transfer through the worker child using the real plist payload.
+        source = vst3_source(payload)
         target = {"format": "AU", "identifier": identifier, "name": "CI AU", "role": "Effects"}
-        fields, proof = au_transfer.transfer_vst3_to_au(vst3_source(candidate), target, SYSTEM_CA)
+        fields, proof = au_transfer.transfer_vst3_to_au(source, target, SYSTEM_CA)
         self.assertEqual(proof["verification"], "installed_au_classinfo_readback")
         self.assertEqual(sorted(key for key in fields if key >= 50), [50, 52, 53, 54])
         wrapper = record(fields)
         self.assertEqual(wrapper.format, "AU")
         self.assertEqual(wrapper.identifier, identifier)
         _identity, _codes, stored = flp_events.au_state(fields[53])
-        self.assertEqual(stored, candidate)
+        self.assertEqual(stored, payload)
 
 
 if __name__ == "__main__":

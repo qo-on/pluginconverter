@@ -295,6 +295,42 @@ def _set_class_info(cf, toolbox, unit, plist_bytes):
         raise ValueError(f'Audio Unit rejected the saved state (OSStatus {status})')
 
 
+def read_class_info(path, identifier):
+    """Read the ClassInfo template plist from an installed component without modifying it."""
+    if not capability():
+        raise ValueError(_PLATFORM_MESSAGE)
+    identifier = ':'.join(code.decode('ascii') for code in au_component_codes(identifier))
+    path = probe_bundle.local_path(path, '.component')
+    binary = probe_bundle.binary_for(path, 'AU', 'darwin')
+    if binary is None:
+        raise ValueError('Expected an installed local Audio Unit component')
+    if not probe_bundle.check_arch(binary, 'arm64'):
+        raise ValueError('Expected an installed local arm64 Audio Unit component')
+    type_code, subtype_code, manufacturer_code = au_component_codes(identifier)
+    description = AudioComponentDescription(
+        int.from_bytes(type_code, 'big'), int.from_bytes(subtype_code, 'big'),
+        int.from_bytes(manufacturer_code, 'big'), 0, 0)
+    cf, toolbox, release = _frameworks()
+    component = toolbox.AudioComponentFindNext(None, C.byref(description))
+    if not component:
+        raise ValueError('The installed Audio Unit component was not found')
+    unit = c_void_p()
+    try:
+        status = toolbox.AudioComponentInstanceNew(component, C.byref(unit))
+        if status or not unit.value:
+            raise ValueError(f'Audio Unit instance creation failed (OSStatus {status})')
+        try:
+            plist = _get_class_info(cf, toolbox, unit)
+        finally:
+            toolbox.AudioUnitUninitialize(unit)
+            toolbox.AudioComponentInstanceDispose(unit)
+    finally:
+        if release is not None:
+            release(component)
+    final = validate_au_class_info(plist, identifier)
+    return plist, {'payload_key': final['key'], 'payload_len': len(final['payload'])}
+
+
 def transfer_class_info(path, identifier, candidate):
     """Worker-side AU ClassInfo template round-trip; returns (final_plist, info)."""
     if not capability():
