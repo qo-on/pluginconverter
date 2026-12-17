@@ -227,8 +227,8 @@ def _frameworks():
                                              POINTER(c_uint32)]
     toolbox.AudioUnitUninitialize.restype = c_int32
     toolbox.AudioUnitUninitialize.argtypes = [c_void_p]
-    toolbox.AudioUnitDispose.restype = c_int32
-    toolbox.AudioUnitDispose.argtypes = [c_void_p]
+    toolbox.AudioComponentInstanceDispose.restype = c_int32
+    toolbox.AudioComponentInstanceDispose.argtypes = [c_void_p]
     release = getattr(toolbox, 'AudioComponentRelease', None)
     if release is not None:
         release.restype = c_int32
@@ -329,7 +329,7 @@ def transfer_class_info(path, identifier, candidate):
             final_plist = _get_class_info(cf, toolbox, unit)
         finally:
             toolbox.AudioUnitUninitialize(unit)
-            toolbox.AudioUnitDispose(unit)
+            toolbox.AudioComponentInstanceDispose(unit)
     finally:
         if release is not None:
             release(component)
