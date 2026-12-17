@@ -59,6 +59,11 @@ def preset_container(chunks=None, cid=CID.replace('-', ''), version=1, trailing=
 
 
 class WorkerTests(unittest.TestCase):
+    def setUp(self):
+        capability = patch('vst3_probe.capability', return_value=True)
+        capability.start()
+        self.addCleanup(capability.stop)
+
     def test_bundled_worker_uses_its_own_writable_temp_directory(self):
         folders = []
 

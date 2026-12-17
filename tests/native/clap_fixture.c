@@ -102,6 +102,7 @@ static bool plugin_activate(const clap_plugin_t *plugin, double rate, uint32_t m
     (void)plugin; (void)rate; (void)min_frames; (void)max_frames;
     return true;
 }
+static bool plugin_true(const clap_plugin_t *plugin) { (void)plugin; return true; }
 static void plugin_noop(const clap_plugin_t *plugin) { (void)plugin; }
 static int32_t plugin_process(const clap_plugin_t *plugin, const void *process) {
     (void)plugin; (void)process;
@@ -144,7 +145,7 @@ static const clap_plugin_t fixture_plugin = {
     plugin_destroy,
     plugin_activate,
     plugin_noop,
-    plugin_noop,
+    plugin_true,
     plugin_noop,
     plugin_noop,
     plugin_process,

@@ -140,7 +140,10 @@ class _Stream(_Interface):
 def capability() -> bool:
     """True on the platforms where a local VST3 worker can be started."""
     if sys.platform == 'win32':
-        return sysconfig.get_platform() == 'win-amd64'
+        try:
+            return sysconfig.get_platform() == 'win-amd64'
+        except Exception:
+            return False
     if sys.platform == 'darwin':
         return platform.machine().lower() == 'arm64'
     return False
