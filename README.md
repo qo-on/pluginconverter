@@ -31,7 +31,7 @@ pluginconverter repairs plugin version and path conflicts in FL Studio projects 
 - **Portable CLI:** `pluginconverter.pyz` and the source run on both platforms with Python 3.10 or newer.
 - **Projects saved on macOS** can be repaired on Windows: old macOS plugin paths are matched to local installed copies by class identity.
 
-macOS probe conversions (VST3, CLAP and AU) have native arm64 round-trip tests in the macOS CI test job (tests/test_macos_native.py: compiled CLAP fixture and, when the runner registers one, a built-in CoreAudio Audio Unit); verification stays pending until that CI run passes.
+macOS probe conversions (VST3, CLAP and AU) have native arm64 round-trip tests in the macOS CI test job (tests/test_macos_native.py: compiled CLAP fixture and, when the runner registers one, a built-in CoreAudio Audio Unit); the CLAP fixture round-trip and the packaging checks pass in CI, but the GitHub runners expose no system Audio Unit, so the AU check skips there. Real plugin verification stays pending on the target machine.
 
 ## Windows quick start
 

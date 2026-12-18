@@ -43,7 +43,7 @@ FORMAT SUPPORT ON macOS arm64:
   AU to VST3           (tests/test_macos_native.py) runs in the macOS CI
   VST3 to CLAP         test job (the built-in Audio Unit check is skipped
                        where the runner exposes no system Audio Unit);
-                       verification is pending that CI run.
+                       verification is pending.
   VST3 to AU           macOS arm64 only, conditional: offered only when
                        the AU probe ClassInfo state round-trip succeeds
                        at runtime (fail closed). It is not offered on
