@@ -140,7 +140,9 @@ class MacProbeNativeTests(unittest.TestCase):
         self.assertTrue(SYSTEM_CA.is_dir(), f"{SYSTEM_CA} is missing")
         found = None
         errors = []
-        deadline = time.monotonic() + 20
+        # CoreAudio's component registry can take a while to come up on a fresh
+        # runner; poll for up to 90 seconds before skipping the AU check.
+        deadline = time.monotonic() + 90
         while found is None:
             errors = []
             for identifier in AU_CANDIDATES:
@@ -165,7 +167,7 @@ class MacProbeNativeTests(unittest.TestCase):
                 if errors and all("was not found" in error for error in errors):
                     self.skipTest("the runner exposes no built-in Audio Unit for the ClassInfo round-trip")
                 self.fail("no built-in Audio Unit accepted the ClassInfo round-trip: " + "; ".join(errors))
-            time.sleep(1)
+            time.sleep(2)
         identifier, payload = found
 
         # A foreign payload must either be accepted with exact equality or rejected

@@ -144,6 +144,8 @@ python -B -S tests/check_release.py pluginconverter.py
 
 The repository tests are synthetic and do not load real plugins, except the native macOS arm64 probe round-trip suite (tests/test_macos_native.py), which loads a compiled CLAP fixture and, when the runner registers one, a built-in CoreAudio Audio Unit in the macOS CI test job. Real plugin transfers are checked on the target machine at runtime; the native suite is skipped on other systems (its Audio Unit check is skipped when no system Audio Unit is exposed).
 
+The GitHub Actions workflow runs these tests and builds the artifacts when code, the site, the workflows or build inputs change. Pushes that only touch documentation or the license (markdown, the text guides, LICENSE) are ignored by its path filters, so adding a license or editing the guides does not start a run; use `workflow_dispatch` when a manual run is needed.
+
 ## Build a release
 
 On Windows x64 with Python 3.12, use a new output directory:
