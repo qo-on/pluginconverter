@@ -4,7 +4,23 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    paths-ignore:
+      - 'LICENSE'
+      - '**/*.md'
+      - 'WINDOWS.txt'
+      - 'MACOS.txt'
+      - '.gitignore'
+      - '.gitattributes'
+      - '.github/ISSUE_TEMPLATE/**'
   pull_request:
+    paths-ignore:
+      - 'LICENSE'
+      - '**/*.md'
+      - 'WINDOWS.txt'
+      - 'MACOS.txt'
+      - '.gitignore'
+      - '.gitattributes'
+      - '.github/ISSUE_TEMPLATE/**'
   workflow_dispatch:
 
 permissions:

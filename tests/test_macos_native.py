@@ -2,8 +2,8 @@
 
 These run in the GitHub Actions macOS arm64 matrix (python 3.10/3.12) and are skipped
 everywhere else. They exercise the real ctypes probe code, the worker child process
-and the transfer builders against a compiled CLAP fixture and the system CoreAudio
-Audio Unit component.
+and the transfer builders against a compiled CLAP fixture and, when the runner
+exposes one, a built-in CoreAudio Audio Unit.
 """
 
 import platform
@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -139,24 +140,32 @@ class MacProbeNativeTests(unittest.TestCase):
         self.assertTrue(SYSTEM_CA.is_dir(), f"{SYSTEM_CA} is missing")
         found = None
         errors = []
-        for identifier in AU_CANDIDATES:
-            try:
-                template_plist, _template_info = au_probe.read_class_info(SYSTEM_CA, identifier)
-                payload, key = au_probe.extract_au_payload(template_plist)
-                if not payload:
-                    raise ValueError("the Audio Unit template has no saved state")
-                # Round-trip the template's own payload: proves AudioToolbox
-                # AudioComponentInstanceNew/GetProperty/SetProperty/serialize on arm64.
-                final_plist, round_info = au_probe.transfer_class_info(SYSTEM_CA, identifier, payload)
-            except ValueError as error:
-                errors.append(f"{identifier}: {error}")
-                continue
-            if round_info.get("exact_match") is True and au_probe.extract_au_payload(final_plist) == (payload, key):
-                found = (identifier, payload)
+        deadline = time.monotonic() + 20
+        while found is None:
+            errors = []
+            for identifier in AU_CANDIDATES:
+                try:
+                    template_plist, _template_info = au_probe.read_class_info(SYSTEM_CA, identifier)
+                    payload, key = au_probe.extract_au_payload(template_plist)
+                    if not payload:
+                        raise ValueError("the Audio Unit template has no saved state")
+                    # Round-trip the template's own payload: proves AudioToolbox
+                    # AudioComponentInstanceNew/GetProperty/SetProperty/serialize on arm64.
+                    final_plist, round_info = au_probe.transfer_class_info(SYSTEM_CA, identifier, payload)
+                except ValueError as error:
+                    errors.append(f"{identifier}: {error}")
+                    continue
+                if round_info.get("exact_match") is True and au_probe.extract_au_payload(final_plist) == (payload, key):
+                    found = (identifier, payload)
+                    break
+                errors.append(f"{identifier}: round-trip did not return the template payload")
+            if found is not None:
                 break
-            errors.append(f"{identifier}: round-trip did not return the template payload")
-        self.assertIsNotNone(
-            found, "no built-in Audio Unit accepted the ClassInfo round-trip: " + "; ".join(errors))
+            if time.monotonic() >= deadline:
+                if errors and all("was not found" in error for error in errors):
+                    self.skipTest("the runner exposes no built-in Audio Unit for the ClassInfo round-trip")
+                self.fail("no built-in Audio Unit accepted the ClassInfo round-trip: " + "; ".join(errors))
+            time.sleep(1)
         identifier, payload = found
 
         # A foreign payload must either be accepted with exact equality or rejected

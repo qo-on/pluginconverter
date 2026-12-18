@@ -31,7 +31,7 @@ pluginconverter repairs plugin version and path conflicts in FL Studio projects 
 - **Portable CLI:** `pluginconverter.pyz` and the source run on both platforms with Python 3.10 or newer.
 - **Projects saved on macOS** can be repaired on Windows: old macOS plugin paths are matched to local installed copies by class identity.
 
-macOS probe conversions (VST3, CLAP and AU) have native arm64 round-trip tests in the macOS CI test job (tests/test_macos_native.py: compiled CLAP fixture and the system CoreAudio Audio Unit); verification stays pending until that CI run passes.
+macOS probe conversions (VST3, CLAP and AU) have native arm64 round-trip tests in the macOS CI test job (tests/test_macos_native.py: compiled CLAP fixture and, when the runner registers one, a built-in CoreAudio Audio Unit); verification stays pending until that CI run passes.
 
 ## Windows quick start
 
@@ -142,7 +142,7 @@ python -B -S -W error -m unittest discover -s tests
 python -B -S tests/check_release.py pluginconverter.py
 ```
 
-The repository tests are synthetic and do not load real plugins, except the native macOS arm64 probe round-trip suite (tests/test_macos_native.py), which loads a compiled CLAP fixture and the system CoreAudio Audio Unit in the macOS CI test job. Real plugin transfers are checked on the target machine at runtime; the native suite is skipped on other systems.
+The repository tests are synthetic and do not load real plugins, except the native macOS arm64 probe round-trip suite (tests/test_macos_native.py), which loads a compiled CLAP fixture and, when the runner registers one, a built-in CoreAudio Audio Unit in the macOS CI test job. Real plugin transfers are checked on the target machine at runtime; the native suite is skipped on other systems (its Audio Unit check is skipped when no system Audio Unit is exposed).
 
 ## Build a release
 
