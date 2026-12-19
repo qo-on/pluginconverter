@@ -136,12 +136,13 @@ class NoticeTests(unittest.TestCase):
             python_license='CPYTHON-LICENSE-TEXT',
             pyinstaller_copying='PYINSTALLER-COPYING-TEXT',
             inter_license='INTER-LICENSE-TEXT',
-            dubias='DUBIAS-NOTICE-TEXT')
+            dubias='DUBIAS-NOTICE-TEXT',
+            project_license='PROJECT-GPL-LICENSE-TEXT')
         for value in ('CPYTHON-LICENSE-TEXT', 'PYINSTALLER-COPYING-TEXT', 'INTER-LICENSE-TEXT',
-                      'DUBIAS-NOTICE-TEXT'):
+                      'DUBIAS-NOTICE-TEXT', 'PROJECT-GPL-LICENSE-TEXT'):
             self.assertIn(value, text)
         for heading in ('CPython and bundled libraries', 'PyInstaller bootloader', 'Inter font',
-                        'Dubias rain pixel effect'):
+                        'Dubias rain pixel effect', 'pluginconverter project license (GNU GPL v2)'):
             self.assertIn(heading, text)
 
     def test_defaults_include_dubias_copyright_and_pyinstaller(self):
@@ -149,6 +150,8 @@ class NoticeTests(unittest.TestCase):
         self.assertIn('PyInstaller bootloader', text)
         self.assertIn('Copyright (c) 2026 xqy2006', text)
         self.assertIn('Dubias', text)
+        self.assertIn('pluginconverter project license (GNU GPL v2)', text)
+        self.assertIn((REPO / 'LICENSE').read_text(encoding='utf-8').strip(), text)
 
     def test_built_in_dubias_fallback_is_the_full_mit_text(self):
         notice = build_macos._DUBIAS_NOTICE
@@ -288,7 +291,7 @@ class ReleaseListTests(unittest.TestCase):
 
     def test_extras_members(self):
         for name in ('gui_theme.py', 'macos_app.py', 'build_macos.py', 'MACOS.txt',
-                     'site/assets/THIRD-PARTY-DUBIAS.txt', 'site/assets/favicon.svg'):
+                     'site/assets/THIRD-PARTY-DUBIAS.txt', 'site/assets/favicon.svg', 'LICENSE'):
             self.assertIn(name, build_release.EXTRAS)
 
     def test_test_members(self):

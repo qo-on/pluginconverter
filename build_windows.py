@@ -15,6 +15,13 @@ from pluginconverter import VERSION
 ROOT = Path(__file__).resolve().parent
 
 
+def notices_text(python_license, bootloader_license, project_license):
+    """Assemble the notices printed by --licenses and shipped beside the EXE."""
+    return ('CPython and bundled libraries\n\n' + python_license
+            + '\n\nPyInstaller bootloader\n\n' + bootloader_license
+            + '\n\npluginconverter project license (GNU GPL v2)\n\n' + project_license)
+
+
 def build(destination, single_file=False):
     if sys.platform != 'win32' or platform.machine().lower() != 'amd64' or sys.maxsize <= 2**32:
         raise SystemExit('Use an x64 Python installation on x64 Windows.')
@@ -25,13 +32,16 @@ def build(destination, single_file=False):
     if target.exists():
         raise FileExistsError(target)
     python_license = Path(sys.base_prefix) / 'LICENSE.txt'
+    project_license = ROOT / 'LICENSE'
+    project_license_text = project_license.read_text(encoding='utf-8')
     bootloader_license = next(p.locate() for p in importlib.metadata.files('pyinstaller')
                               if p.name == 'COPYING.txt')
     with tempfile.TemporaryDirectory(prefix='pluginconverter-build-') as tmp:
         work = Path(tmp)
         notices = work / 'THIRD-PARTY.txt'
-        notices.write_text('CPython and bundled libraries\n\n' + python_license.read_text(encoding='utf-8')
-                           + '\n\nPyInstaller bootloader\n\n' + bootloader_license.read_text(encoding='utf-8'),
+        notices.write_text(notices_text(python_license.read_text(encoding='utf-8'),
+                                        bootloader_license.read_text(encoding='utf-8'),
+                                        project_license_text),
                            encoding='utf-8')
         mode = '--onefile' if single_file else '--onedir'
         # PyInstaller 6.x: console subsystem, but the console is hidden when the
@@ -43,7 +53,10 @@ def build(destination, single_file=False):
         folder = work / 'dist' / 'pluginconverter'
         built = (work / 'dist' if single_file else folder) / 'pluginconverter.exe'
         subprocess.run([built, '--version'], cwd=work, check=True)
-        subprocess.run([built, '--licenses'], cwd=work, stdout=subprocess.DEVNULL, check=True)
+        license_output = subprocess.run([built, '--licenses'], cwd=work, check=True,
+                                        stdout=subprocess.PIPE, text=True).stdout
+        if project_license_text not in license_output:
+            raise RuntimeError('The bundled --licenses output is missing the pluginconverter GPL v2 license')
         if single_file:
             with target.open('xb') as stream:
                 stream.write(built.read_bytes())

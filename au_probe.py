@@ -229,11 +229,10 @@ def _frameworks():
     toolbox.AudioUnitUninitialize.argtypes = [c_void_p]
     toolbox.AudioComponentInstanceDispose.restype = c_int32
     toolbox.AudioComponentInstanceDispose.argtypes = [c_void_p]
-    release = getattr(toolbox, 'AudioComponentRelease', None)
-    if release is not None:
-        release.restype = c_int32
-        release.argtypes = [c_void_p]
-    return cf, toolbox, release
+    # AudioComponentFindNext returns a registry handle borrowed from the
+    # system component registry.  AudioToolbox exposes no release operation
+    # for that handle; only instances created from it are disposed below.
+    return cf, toolbox
 
 
 def _plist_bytes_from_ref(cf, reference):
@@ -310,23 +309,19 @@ def read_class_info(path, identifier):
     description = AudioComponentDescription(
         int.from_bytes(type_code, 'big'), int.from_bytes(subtype_code, 'big'),
         int.from_bytes(manufacturer_code, 'big'), 0, 0)
-    cf, toolbox, release = _frameworks()
+    cf, toolbox = _frameworks()
     component = toolbox.AudioComponentFindNext(None, C.byref(description))
     if not component:
         raise ValueError('The installed Audio Unit component was not found')
     unit = c_void_p()
+    status = toolbox.AudioComponentInstanceNew(component, C.byref(unit))
+    if status or not unit.value:
+        raise ValueError(f'Audio Unit instance creation failed (OSStatus {status})')
     try:
-        status = toolbox.AudioComponentInstanceNew(component, C.byref(unit))
-        if status or not unit.value:
-            raise ValueError(f'Audio Unit instance creation failed (OSStatus {status})')
-        try:
-            plist = _get_class_info(cf, toolbox, unit)
-        finally:
-            toolbox.AudioUnitUninitialize(unit)
-            toolbox.AudioComponentInstanceDispose(unit)
+        plist = _get_class_info(cf, toolbox, unit)
     finally:
-        if release is not None:
-            release(component)
+        toolbox.AudioUnitUninitialize(unit)
+        toolbox.AudioComponentInstanceDispose(unit)
     final = validate_au_class_info(plist, identifier)
     return plist, {'payload_key': final['key'], 'payload_len': len(final['payload'])}
 
@@ -348,27 +343,23 @@ def transfer_class_info(path, identifier, candidate):
     description = AudioComponentDescription(
         int.from_bytes(type_code, 'big'), int.from_bytes(subtype_code, 'big'),
         int.from_bytes(manufacturer_code, 'big'), 0, 0)
-    cf, toolbox, release = _frameworks()
+    cf, toolbox = _frameworks()
     component = toolbox.AudioComponentFindNext(None, C.byref(description))
     if not component:
         raise ValueError('The installed Audio Unit component was not found')
     unit = c_void_p()
+    status = toolbox.AudioComponentInstanceNew(component, C.byref(unit))
+    if status or not unit.value:
+        raise ValueError(f'Audio Unit instance creation failed (OSStatus {status})')
     try:
-        status = toolbox.AudioComponentInstanceNew(component, C.byref(unit))
-        if status or not unit.value:
-            raise ValueError(f'Audio Unit instance creation failed (OSStatus {status})')
-        try:
-            template_plist = _get_class_info(cf, toolbox, unit)
-            template_payload, template_key = extract_au_payload(template_plist)
-            replacement = replace_au_payload(template_plist, candidate)
-            _set_class_info(cf, toolbox, unit, replacement)
-            final_plist = _get_class_info(cf, toolbox, unit)
-        finally:
-            toolbox.AudioUnitUninitialize(unit)
-            toolbox.AudioComponentInstanceDispose(unit)
+        template_plist = _get_class_info(cf, toolbox, unit)
+        template_payload, template_key = extract_au_payload(template_plist)
+        replacement = replace_au_payload(template_plist, candidate)
+        _set_class_info(cf, toolbox, unit, replacement)
+        final_plist = _get_class_info(cf, toolbox, unit)
     finally:
-        if release is not None:
-            release(component)
+        toolbox.AudioUnitUninitialize(unit)
+        toolbox.AudioComponentInstanceDispose(unit)
     final = validate_au_class_info(final_plist, identifier)
     info = {
         'template_key': template_key,
@@ -517,6 +508,16 @@ def round_trip(path, identifier, candidate, timeout=20):
                 if not isinstance(message, str) or not message:
                     raise ValueError('Installed AU failed')
                 raise ValueError(message)
+            if report.get('identifier') != identifier:
+                raise ValueError('Unexpected AU response')
+            template_key = report.get('template_key')
+            if template_key not in ('jucePluginState', 'data'):
+                raise ValueError('Unexpected AU response')
+            template_len = report.get('template_len')
+            payload_len = report.get('payload_len')
+            if (type(template_len) is not int or not 0 < template_len <= LIMIT
+                    or type(payload_len) is not int or not 0 < payload_len <= LIMIT):
+                raise ValueError('Unexpected AU response')
             try:
                 plist = _read_frame(response)
             except (OSError, ValueError, struct.error) as exc:
@@ -528,10 +529,12 @@ def round_trip(path, identifier, candidate, timeout=20):
             if not report['exact_match']:
                 raise ValueError('Installed AU did not return the exact state that was loaded')
             try:
-                payload, _key = extract_au_payload(plist)
+                validated = validate_au_class_info(plist, identifier)
             except ValueError as exc:
                 raise ValueError('Unexpected AU response') from exc
-            if payload != candidate:
+            if (validated['key'] != template_key
+                    or len(validated['payload']) != payload_len
+                    or validated['payload'] != candidate):
                 raise ValueError('Installed AU did not return the exact state that was loaded')
             return plist
         finally:

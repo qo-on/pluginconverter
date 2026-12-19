@@ -19,9 +19,9 @@ pluginconverter repairs plugin version and path conflicts in FL Studio projects 
 
 | Direction | Windows x64 | macOS arm64 |
 | --- | --- | --- |
-| CLAP → VST3 | Verified | Implemented, native arm64 round-trip test in the macOS CI test job, verification pending |
-| AU → VST3 | Verified | Implemented, native arm64 round-trip test in the macOS CI test job, verification pending |
-| VST3 → CLAP | Verified | Implemented, native arm64 round-trip test in the macOS CI test job, verification pending |
+| CLAP → VST3 | Verified | Implemented; an installed target is required for runtime readback |
+| AU → VST3 | Verified | Implemented; an installed target is required for runtime readback |
+| VST3 → CLAP | Verified | Implemented; the macOS CI fixture and worker transfer pass, while real third-party targets still need local verification |
 | VST3 → AU | Not offered | Conditional: macOS arm64 only, offered only when the AU probe state round-trip succeeds at runtime (fail closed) |
 | VST3 → VST2 | Not offered | Not offered |
 | CLAP ↔ AU, AUv3, AAX, LV2 | Not offered | Not offered |
@@ -31,7 +31,7 @@ pluginconverter repairs plugin version and path conflicts in FL Studio projects 
 - **Portable CLI:** `pluginconverter.pyz` and the source run on both platforms with Python 3.10 or newer.
 - **Projects saved on macOS** can be repaired on Windows: old macOS plugin paths are matched to local installed copies by class identity.
 
-macOS probe conversions (VST3, CLAP and AU) have native arm64 round-trip tests in the macOS CI test job (tests/test_macos_native.py: compiled CLAP fixture and, when the runner registers one, a built-in CoreAudio Audio Unit); the CLAP fixture round-trip and the packaging checks pass in CI, but the GitHub runners expose no system Audio Unit, so the AU check skips there. Real plugin verification stays pending on the target machine.
+macOS native checks cover the compiled CLAP fixture and the VST3 to CLAP transfer, and those checks pass in CI. CLAP to VST3 and AU to VST3 still need an installed target plugin. The built-in Audio Unit check skips when the GitHub runner exposes no system Audio Unit. Real third-party plugin verification stays pending on the target machine.
 
 ## Windows quick start
 
@@ -63,7 +63,7 @@ Drop one or more `.flp`, `.fst` or `.zip` files onto the app icon. The app scans
 
 Launch the app normally to open the review window, tick the changes you want and press **Convert and save copy**. The same checkbox, row labels and lower-panel details apply; unticking the checkbox skips probe conversions but keeps path repairs and offline adapters. A drop that arrives while the review window is empty and untouched closes the empty window and continues silently. A drop while a project is open runs silently in the background and updates the status line without replacing the open project's ticks.
 
-macOS cannot isolate a plugin's own dialogs during silent readback, so a plugin may show its own window. A failed check, a timeout or a missing plugin binary leaves the instance unchanged. Use only trusted projects and installations. VST3 → AU is offered on macOS arm64 only when the AU probe state round-trip succeeds at runtime (fail closed); macOS probe conversions have native arm64 round-trip tests in the macOS CI test job and their verification is pending.
+macOS cannot isolate a plugin's own dialogs during silent readback, so a plugin may show its own window. A failed check, a timeout or a missing plugin binary leaves the instance unchanged. Use only trusted projects and installations. VST3 → AU is offered on macOS arm64 only when the AU probe state round-trip succeeds at runtime (fail closed). The native CI fixture verifies the VST3 to CLAP path; CLAP to VST3 and AU to VST3 still depend on installed target plugins.
 
 ## Verified porting rules and auto policy
 

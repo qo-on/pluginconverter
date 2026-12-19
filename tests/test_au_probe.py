@@ -217,6 +217,35 @@ class CapabilityTests(unittest.TestCase):
                 self.assertIs(au_probe.capability(), expected)
 
 
+class FrameworkPrototypeTests(unittest.TestCase):
+    def test_framework_loader_does_not_release_borrowed_component_handles(self):
+        class Function:
+            def __init__(self, name):
+                self.name = name
+                self.restype = None
+                self.argtypes = None
+
+        class Library:
+            def __init__(self):
+                self.lookups = []
+
+            def __getattr__(self, name):
+                self.lookups.append(name)
+                function = Function(name)
+                setattr(self, name, function)
+                return function
+
+        cf = Library()
+        toolbox = Library()
+        with patch.object(au_probe.C, 'CDLL', side_effect=(cf, toolbox)):
+            result = au_probe._frameworks()
+        self.assertEqual(result, (cf, toolbox))
+        self.assertNotIn('AudioComponentRelease', toolbox.lookups)
+        self.assertEqual(toolbox.AudioComponentFindNext.argtypes,
+                         [au_probe.c_void_p, au_probe.POINTER(au_probe.AudioComponentDescription)])
+
+
+
 def request_frames(path=AU_PATH, identifier=AU_ID, state=b'candidate-state'):
     return (frame(json.dumps({'path': path, 'identifier': identifier,
                               'state_len': len(state)}).encode('utf-8')) + frame(state))
@@ -339,6 +368,32 @@ class RoundTripWorkerTests(unittest.TestCase):
             'sys.exit(au_probe.au_worker())' % str(Path(au_probe.__file__).resolve().parent))
         with self.assertRaisesRegex(ValueError, 'nope'):
             au_probe.round_trip(str(ROOT / 'Missing.component'), AU_ID, b'candidate-state', timeout=15)
+
+    def test_round_trip_rejects_response_metadata_or_identity_mismatches(self):
+        candidate = b'candidate-state'
+        plist = plist_bytes(plist_info(payload=candidate))
+        base = {
+            'ok': True, 'identifier': AU_ID, 'template_key': 'jucePluginState',
+            'template_len': len(candidate), 'payload_len': len(candidate),
+            'exact_match': True, 'error': None,
+        }
+
+        def run_response(command, *, stdin, stdout, env, cwd, timeout):
+            au_probe._write_frame(stdout, json.dumps(report).encode('utf-8'))
+            au_probe._write_frame(stdout, response_plist)
+            return 0
+
+        cases = (
+            ({**base, 'identifier': 'aufx:other:Acme'}, plist),
+            ({**base, 'template_key': 'wrong'}, plist),
+            ({**base, 'payload_len': len(candidate) + 1}, plist),
+            (base, plist_bytes(plist_info('aufx:other:Acme', payload=candidate))),
+        )
+        for report, response_plist in cases:
+            with self.subTest(report=report, response_plist=response_plist), \
+                    patch.object(au_probe, '_run_worker', side_effect=run_response), \
+                    self.assertRaisesRegex(ValueError, 'Unexpected AU response|exact state'):
+                au_probe.round_trip(str(ROOT / 'Missing.component'), AU_ID, candidate, timeout=15)
 
 
 if __name__ == '__main__':

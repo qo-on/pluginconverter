@@ -33,7 +33,21 @@ struct clap_plugin_state {
     bool (*load)(const clap_plugin_t *plugin, const clap_istream_t *stream);
 };
 
+typedef struct {
+    clap_version_t clap_version;
+    const char *id;
+    const char *name;
+    const char *vendor;
+    const char *url;
+    const char *manual_url;
+    const char *support_url;
+    const char *version;
+    const char *description;
+    const char *const *features;
+} clap_plugin_descriptor_t;
+
 struct clap_plugin {
+    const clap_plugin_descriptor_t *desc;
     void *plugin_data;
     bool (*init)(const clap_plugin_t *plugin);
     void (*destroy)(const clap_plugin_t *plugin);
@@ -47,18 +61,10 @@ struct clap_plugin {
     void (*on_main_thread)(const clap_plugin_t *plugin);
 };
 
-typedef struct {
-    clap_version_t clap_version;
-    const char *id;
-    const char *name;
-    const char *vendor;
-    const char *url;
-    const char *manual_url;
-    const char *support_url;
-    const char *version;
-    const char *description;
-    const char *const *features;
-} clap_plugin_descriptor_t;
+/* Keep this fixture's plugin record aligned with CLAP's public ABI. */
+typedef char clap_plugin_desc_must_be_first[(offsetof(clap_plugin_t, desc) == 0) ? 1 : -1];
+typedef char clap_plugin_data_must_follow_desc[(offsetof(clap_plugin_t, plugin_data) == sizeof(void *)) ? 1 : -1];
+typedef char clap_plugin_init_must_follow_data[(offsetof(clap_plugin_t, init) == 2 * sizeof(void *)) ? 1 : -1];
 
 typedef struct clap_host clap_host_t;
 struct clap_host {
@@ -139,20 +145,6 @@ static const void *plugin_get_extension(const clap_plugin_t *plugin, const char 
     return NULL;
 }
 
-static const clap_plugin_t fixture_plugin = {
-    NULL,
-    plugin_init,
-    plugin_destroy,
-    plugin_activate,
-    plugin_noop,
-    plugin_true,
-    plugin_noop,
-    plugin_noop,
-    plugin_process,
-    plugin_get_extension,
-    plugin_noop,
-};
-
 static const clap_plugin_descriptor_t fixture_descriptor = {
     {1, 2, 0},
     FIXTURE_ID,
@@ -164,6 +156,21 @@ static const clap_plugin_descriptor_t fixture_descriptor = {
     "1.0.0",
     "Synthetic CLAP fixture for pluginconverter tests",
     NULL,
+};
+
+static const clap_plugin_t fixture_plugin = {
+    &fixture_descriptor,
+    NULL,
+    plugin_init,
+    plugin_destroy,
+    plugin_activate,
+    plugin_noop,
+    plugin_true,
+    plugin_noop,
+    plugin_noop,
+    plugin_process,
+    plugin_get_extension,
+    plugin_noop,
 };
 
 static uint32_t factory_count(const clap_plugin_factory_t *factory) {

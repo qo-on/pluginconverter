@@ -1,6 +1,6 @@
 // Rain pixel effect adapted from Dubias (github.com/Ikaleio/dubias) - Copyright (c) 2026 xqy2006 - MIT License.
 // Full notice: assets/THIRD-PARTY-DUBIAS.txt. The hero background is a 2D port of the Dubias rain shader,
-// drawn at four brightness levels (0.25, 0.5, 0.75, 1) so its motion stays smooth.
+// drawn once at four brightness levels (0.25, 0.5, 0.75, 1) as a stable hero texture.
 (() => {
   "use strict";
 
@@ -9,8 +9,7 @@
 
   // rain-core:start
   // Pure port of the Dubias rain shader. row 0 is the top row of the canvas.
-  // quantized=true keeps the shader's steps(20) time step for the reference vectors;
-  // the background animation passes false so the trails move continuously between frames.
+  // quantized=true keeps the shader's steps(20) time step for the reference vectors.
   const fract = (value) => value - Math.floor(value);
   const mod = (value, divisor) => value - divisor * Math.floor(value / divisor);
   const step = (edge, value) => (value < edge ? 0 : 1);
@@ -105,8 +104,7 @@
   function initMatrix() {
     const canvas = document.querySelector("[data-matrix-canvas]");
     const host = canvas ? canvas.closest(".hero") : null;
-    const toggle = document.querySelector("[data-matrix-toggle]");
-    if (!canvas || !host || !toggle) return;
+    if (!canvas || !host) return;
     const context = canvas.getContext("2d");
     if (!context) return;
 
@@ -114,7 +112,7 @@
     const RATE = 0.9;
     const BASE_ALPHA = 0.55;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const seed = Math.random() * 64;
+    const seed = 31;
 
     let cols = 0;
     let rows = 0;
@@ -122,10 +120,7 @@
     let levels = null;
     let fill = [];
     let ink = [23, 21, 15];
-    let running = !reducedMotion.matches;
-    let visible = true;
     let frame = 0;
-    let rebuildFrame = 0;
     let lastTime = 0;
     let elapsed = 0;
 
@@ -176,23 +171,22 @@
       canvas.style.height = `${rows * cell}px`;
       levels = new Uint8Array(cols * rows);
       readInk();
-      draw(elapsed);
+      draw(reducedMotion.matches ? STILL_TIME : elapsed);
     };
 
+    build();
     const tick = (now) => {
       frame = 0;
-      if (!running || !visible || reducedMotion.matches || document.hidden) return;
+      if (reducedMotion.matches || document.hidden) return;
       if (!lastTime) lastTime = now;
-      const delta = Math.min(0.1, (now - lastTime) / 1000);
+      elapsed += Math.min(0.1, (now - lastTime) / 1000) * RATE;
       lastTime = now;
-      elapsed += delta * RATE;
-      if (elapsed > 3600) elapsed -= 3600;
       draw(elapsed);
       frame = requestAnimationFrame(tick);
     };
 
     const start = () => {
-      if (!running || !visible || reducedMotion.matches || document.hidden || frame) return;
+      if (reducedMotion.matches || document.hidden || frame) return;
       lastTime = 0;
       frame = requestAnimationFrame(tick);
     };
@@ -203,80 +197,26 @@
       lastTime = 0;
     };
 
-    const syncToggle = () => {
-      toggle.hidden = reducedMotion.matches;
-      toggle.setAttribute("aria-pressed", String(running && !reducedMotion.matches));
-    };
-
-    toggle.hidden = false;
-    readInk();
-    build();
-    syncToggle();
-    if (reducedMotion.matches) {
-      stop();
-      draw(STILL_TIME);
-    } else {
-      start();
-    }
-
-    toggle.addEventListener("click", () => {
-      running = !running;
-      syncToggle();
-      if (running) {
-        start();
-      } else {
-        stop();
-        draw(elapsed);
-      }
-    });
-
-    new IntersectionObserver((entries) => {
-      for (const entry of entries) visible = entry.isIntersecting;
-      if (visible) start(); else stop();
-    }, { rootMargin: "64px" }).observe(host);
-
+    new ResizeObserver(build).observe(host);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) stop(); else start();
     });
-
-    new ResizeObserver(() => {
-      if (rebuildFrame) cancelAnimationFrame(rebuildFrame);
-      rebuildFrame = requestAnimationFrame(() => {
-        rebuildFrame = 0;
-        build();
-        if (reducedMotion.matches) {
-          stop();
-          draw(STILL_TIME);
-        } else {
-          draw(elapsed);
-        }
-      });
-    }).observe(host);
-
     const onMotionChange = () => {
       if (reducedMotion.matches) {
-        running = false;
         stop();
         draw(STILL_TIME);
       } else {
-        running = true;
         start();
       }
-      syncToggle();
     };
     if (typeof reducedMotion.addEventListener === "function") {
       reducedMotion.addEventListener("change", onMotionChange);
     }
+    if (reducedMotion.matches) draw(STILL_TIME); else start();
 
     new MutationObserver(() => {
       readInk();
-      if (reducedMotion.matches) {
-        draw(STILL_TIME);
-      } else if (!running) {
-        draw(elapsed);
-      } else if (!frame) {
-        start();
-      }
+      draw(reducedMotion.matches ? STILL_TIME : elapsed);
     }).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
   }
 

@@ -232,13 +232,14 @@ label,
 }
 
 .toggle {
+  min-height: 44px;
   font-family: var(--mono);
   font-size: 0.68rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ink);
   background: transparent;
-  border: 1px solid var(--line);
+  border: 1px solid var(--muted);
   border-radius: var(--radius);
   padding: 0.42rem 0.6rem;
   line-height: 1.2;
@@ -283,6 +284,14 @@ label,
   gap: 0.35rem;
 }
 
+.lang a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+
 .lang > span {
   color: var(--muted);
   font-family: var(--mono);
@@ -299,12 +308,15 @@ label,
 }
 
 .menu summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   list-style: none;
   font-family: var(--mono);
   font-size: 0.7rem;
   letter-spacing: 0.09em;
   text-transform: uppercase;
-  border: 1px solid var(--line);
+  border: 1px solid var(--muted);
   border-radius: var(--radius);
   padding: 0.5rem 0.65rem;
 }
@@ -336,6 +348,9 @@ label,
 }
 
 .menu nav a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   font-family: var(--mono);
   font-size: 0.72rem;
   letter-spacing: 0.06em;
@@ -358,6 +373,8 @@ label,
 }
 
 .hero-inner {
+  position: relative;
+  z-index: 1;
   padding-top: clamp(2.6rem, 7vw, 5.5rem);
   padding-bottom: clamp(2.5rem, 5vw, 4rem);
 }
@@ -366,8 +383,9 @@ label,
   position: absolute;
   left: 0;
   top: 0;
-  z-index: -1;
+  z-index: 0;
   display: block;
+  max-width: none;
   pointer-events: none;
   opacity: 0.85;
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 58%, transparent 100%);
@@ -419,10 +437,9 @@ label,
 }
 
 .hero-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.7rem 0.8rem;
-  justify-content: flex-end;
 }
 
 .btn {
@@ -441,6 +458,25 @@ label,
   transition: background-color var(--ease), color var(--ease), border-color var(--ease);
 }
 
+.platform-icon {
+  display: block;
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: none;
+  fill: currentColor;
+}
+
+.download h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.hero-actions .btn {
+  width: 100%;
+  gap: 0.6rem;
+}
+
 .btn:hover {
   background: var(--accent);
   border-color: var(--accent);
@@ -448,17 +484,6 @@ label,
 }
 
 .btn:active {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--accent-ink);
-}
-
-.btn-quiet {
-  background: transparent;
-  color: var(--ink);
-}
-
-.btn-quiet:hover {
   background: var(--ink);
   border-color: var(--ink);
   color: var(--accent-ink);
@@ -762,6 +787,9 @@ label,
 }
 
 .download {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   border-top: 1px solid var(--line-strong);
   padding-top: 1.2rem;
   min-width: 0;
@@ -786,6 +814,12 @@ label,
 .download p {
   margin: 0 0 1.25rem;
   max-width: 32rem;
+}
+
+.download .btn {
+  width: 16rem;
+  max-width: 100%;
+  margin-top: auto;
 }
 
 /* ---------------------------------------------------------------- colophon */
@@ -870,9 +904,17 @@ label,
   .downloads {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .download .btn {
+    width: 100%;
+  }
 }
 
 @media (max-width: 46rem) {
+  html {
+    scroll-padding-top: 10rem;
+  }
+
   .masthead-row {
     flex-wrap: wrap;
     row-gap: 0;
@@ -884,6 +926,7 @@ label,
   }
 
   .masthead-tools {
+    flex-wrap: wrap;
     gap: 0.6rem;
   }
 
@@ -938,6 +981,10 @@ label,
 }
 
 @media (max-width: 30rem) {
+  .hero-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .hero-actions .btn {
     width: 100%;
   }
@@ -960,9 +1007,6 @@ label,
     transition-duration: 0.01ms !important;
   }
 
-  .motion-toggle {
-    display: none !important;
-  }
 }
 
 @media (forced-colors: active) {

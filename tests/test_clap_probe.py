@@ -41,8 +41,8 @@ class StructABITests(unittest.TestCase):
             'clap_version_t': 12,
             'clap_plugin_entry_t': 40,
             'clap_plugin_descriptor_t': 88,
-            # plugin_data + 10 callbacks = 11 pointers; the record's "96" was miscounted.
-            'clap_plugin_t': 88,
+            # descriptor pointer + plugin_data + 10 callbacks from clap/plugin.h.
+            'clap_plugin_t': 96,
             'clap_host_t': 88,
             'clap_plugin_factory_t': 24,
             'clap_plugin_state_t': 16,
@@ -60,10 +60,11 @@ class StructABITests(unittest.TestCase):
             'clap_plugin_descriptor_t': {'clap_version': 0, 'id': 16, 'name': 24, 'vendor': 32,
                                          'url': 40, 'manual_url': 48, 'support_url': 56,
                                          'version': 64, 'description': 72, 'features': 80},
-            'clap_plugin_t': {'plugin_data': 0, 'init': 8, 'destroy': 16, 'activate': 24,
-                              'deactivate': 32, 'start_processing': 40, 'stop_processing': 48,
-                              'reset': 56, 'process': 64, 'get_extension': 72,
-                              'on_main_thread': 80},
+            # clap_plugin_t is defined publicly with desc before plugin_data.
+            'clap_plugin_t': {'desc': 0, 'plugin_data': 8, 'init': 16, 'destroy': 24,
+                              'activate': 32, 'deactivate': 40, 'start_processing': 48,
+                              'stop_processing': 56, 'reset': 64, 'process': 72,
+                              'get_extension': 80, 'on_main_thread': 88},
             'clap_host_t': {'clap_version': 0, 'host_data': 16, 'name': 24, 'vendor': 32,
                             'url': 40, 'version': 48, 'get_extension': 56,
                             'request_restart': 64, 'request_process': 72,

@@ -25,14 +25,15 @@ EXTRAS = ('README.md', 'README.ru.md', 'CONVERSION-ARCHITECTURE.md', 'build_rele
           'tests/check_release.py', 'verify_release.py',
           'tests/native/clap_fixture.c',
           'gui_theme.py', 'macos_app.py', 'build_macos.py', 'MACOS.txt',
-          'site/assets/THIRD-PARTY-DUBIAS.txt', 'site/assets/favicon.svg')
+          'site/assets/THIRD-PARTY-DUBIAS.txt', 'site/assets/favicon.svg', 'LICENSE')
 TESTS = ('test_fl_database', 'test_flp_events', 'test_inspection_paths', 'test_package_copy',
          'test_platform_paths', 'test_pluginconverter', 'test_relink', 'test_saturn_preset', 'test_wrapper_metadata',
          'test_guided', 'test_native_fl', 'test_vst3_preset', 'test_mixed', 'test_transfer', 'test_convert',
          'test_pro_q', 'test_generic_matching', 'test_gui_model', 'test_site',
          'test_auto_targets', 'test_missing', 'test_waves_repair', 'test_probe_bundle', 'test_clap_probe',
          'test_clap_transfer', 'test_au_probe', 'test_au_wrapper', 'test_worker_desktop', 'test_drop_silent',
-         'test_macos_app', 'test_build_macos', 'test_gui_theme', 'test_rain_port', 'test_macos_native')
+          'test_macos_app', 'test_build_macos', 'test_gui_theme', 'test_rain_port', 'test_macos_native',
+          'test_build_release')
 
 
 def build_archive(path, members):
@@ -47,12 +48,23 @@ def build_archive(path, members):
             raise ValueError(f'Archive verification failed for {path}')
 
 
+def app_members():
+    """Return the portable zipapp payload, including its project license."""
+    return {**{name: (ROOT / name).read_bytes() for name in CORE},
+            'LICENSE': (ROOT / 'LICENSE').read_bytes(),
+            '__main__.py': b'from pluginconverter import main\nraise SystemExit(main())\n'}
+
+
+def source_members():
+    """Return the source archive payload, including every declared test."""
+    files = (*CORE, *EXTRAS, *(f'tests/{name}.py' for name in TESTS))
+    return {f'pluginconverter/{name}': (ROOT / name).read_bytes() for name in files}
+
+
 def build(destination):
     destination.mkdir(parents=True, exist_ok=True)
-    core = {name: (ROOT / name).read_bytes() for name in CORE}
-    app = {**core, '__main__.py': b'from pluginconverter import main\nraise SystemExit(main())\n'}
-    files = (*CORE, *EXTRAS, *(f'tests/{name}.py' for name in TESTS))
-    source = {f'pluginconverter/{name}': (ROOT / name).read_bytes() for name in files}
+    app = app_members()
+    source = source_members()
     with tempfile.TemporaryDirectory(prefix='pluginconverter test ') as temp:
         staging = Path(temp) / 'Portable \u97f3'
         staging.mkdir()

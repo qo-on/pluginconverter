@@ -48,7 +48,6 @@ var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("co
       <a href="#download">Скачать</a>
     </nav>
     <div class="masthead-tools">
-      <button class="toggle motion-toggle" type="button" data-matrix-toggle aria-pressed="false" hidden>Движение матрицы</button>
       <button class="toggle" type="button" data-theme-toggle aria-pressed="false" hidden>Тёмная тема</button>
       <span class="lang" role="group" aria-label="Язык">
         <a href="../" lang="en" hreflang="en">EN</a>
@@ -72,13 +71,13 @@ var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("co
   <section class="hero" id="hero" aria-labelledby="hero-title">
     <canvas class="hero-matrix" data-matrix-canvas aria-hidden="true"></canvas>
     <div class="wrap hero-inner">
-    <p class="kicker">Ремонт проектов FL Studio <span>/</span> v1.0.0</p>
+      <p class="kicker">Ремонт проектов FL Studio <span>/</span> v1.0.0</p>
     <h1 class="sign" id="hero-title">plugin-converter</h1>
     <div class="hero-body">
       <p class="lead">Исправляет конфликты версий, путей и форматов плагинов FL Studio. Проверенные изменения записываются в новую копию; исходный проект не изменяется.</p>
       <div class="hero-actions">
-        <a class="btn" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-windows-x64.zip">Скачать для Windows x64</a>
-        <a class="btn btn-quiet" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-macos-arm64.zip">Скачать для macOS arm64</a>
+        <a class="btn" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-windows-x64.zip"><svg class="platform-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1.5 4.5 10.6 3.2v8.4H1.5V4.5Zm10.3-1.5L22.5 1.5v10.1H11.8V3Zm-10.3 9.9h9.1v8.4l-9.1-1.3v-7.1Zm10.3 0h10.7v10.1l-10.7-1.5v-8.6Z"/></svg>Скачать для Windows x64</a>
+        <a class="btn" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-macos-arm64.zip"><svg class="platform-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M11.182.008C11.148-.03 9.923.023 8.857 1.18c-1.066 1.156-.902 2.482-.878 2.516s1.52.087 2.475-1.258.762-2.391.728-2.43m3.314 11.733c-.048-.096-2.325-1.234-2.113-3.422s1.675-2.789 1.698-2.854-.597-.79-1.254-1.157a3.7 3.7 0 0 0-1.563-.434c-.108-.003-.483-.095-1.254.116-.508.139-1.653.589-1.968.607-.316.018-1.256-.522-2.267-.665-.647-.125-1.333.131-1.824.328-.49.196-1.422.754-2.074 2.237-.652 1.482-.311 3.83-.067 4.56s.625 1.924 1.273 2.796c.576.984 1.34 1.667 1.659 1.899s1.219.386 1.843.067c.502-.308 1.408-.485 1.766-.472.357.013 1.061.154 1.782.539.571.197 1.111.115 1.652-.105.541-.221 1.324-1.059 2.238-2.758q.52-1.185.473-1.282"/></svg>Скачать для macOS arm64</a>
       </div>
     </div>
     <dl class="spec-row">
@@ -167,7 +166,7 @@ Converted 1 plugin(s) to VST3. Repaired 2 plugin path(s). Saved My Song - VST3.f
         <tr>
           <th scope="row">VST3 в CLAP</th>
           <td data-label="Windows x64"><span class="state state-ok">Проверено</span></td>
-          <td data-label="macOS arm64"><span class="state state-wait">Ожидает CI</span></td>
+          <td data-label="macOS arm64"><span class="state state-ok">Проверено</span></td>
           <td data-label="Что нужно">Установленный CLAP, который принимает и возвращает состояние</td>
         </tr>
         <tr>
@@ -190,7 +189,7 @@ Converted 1 plugin(s) to VST3. Repaired 2 plugin path(s). Saved My Song - VST3.f
         </tr>
       </tbody>
     </table>
-<p class="footnote">«Проверено» означает, что установленная цель вернула сохранённое состояние либо путь подтверждён по идентификатору. Это не проверка звучания. Проверочные направления для macOS реализованы и проверяются в задании CI macOS (нативные круговые проверки на arm64); их подтверждение ожидает CI.</p>
+<p class="footnote">«Проверено» означает, что цель вернула сохранённое состояние либо путь подтверждён по идентификатору. Это не проверка звучания. CI macOS проходит на скомпилированном CLAP-модуле и переносе VST3 в CLAP. Для CLAP в VST3 и AU в VST3 нужен установленный целевой плагин; проверка AU пропускается, если runner не предоставляет системный Audio Unit.</p>
   </section>
 
   <section class="chapter wrap" id="trust" aria-labelledby="trust-title">
@@ -214,6 +213,7 @@ Converted 1 plugin(s) to VST3. Repaired 2 plugin path(s). Saved My Song - VST3.f
       <div class="note">
         <h3>Локально по умолчанию</h3>
         <p>Ничего не загружается в сеть. Все отчёты и журналы остаются на вашем компьютере и могут содержать локальные пути и сведения об установленном ПО; проверяйте их перед публикацией.</p>
+        <p><a href="https://www.scanrepo.dev/scan/github/qo-on/pluginconverter">Публичный отчёт ScanRepo</a>: он отмечает снимок как SAFE (6/100) и не находит известных вредоносных шаблонов в 31 из 42 файлов, просканированных в коммите <code>139a78f</code> 14 декабря 2026 года. Это эвристическая проверка на конкретный момент, а не гарантия безопасности; более поздние изменения не охвачены.</p>
       </div>
     </div>
   </section>
@@ -225,16 +225,16 @@ Converted 1 plugin(s) to VST3. Repaired 2 plugin path(s). Saved My Song - VST3.f
     </div>
     <div class="downloads">
       <article class="download">
-        <h3>Windows x64</h3>
+        <h3><svg class="platform-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1.5 4.5 10.6 3.2v8.4H1.5V4.5Zm10.3-1.5L22.5 1.5v10.1H11.8V3Zm-10.3 9.9h9.1v8.4l-9.1-1.3v-7.1Zm10.3 0h10.7v10.1l-10.7-1.5v-8.6Z"/></svg>Windows x64</h3>
         <p class="file">pluginconverter-1.0.0-windows-x64.zip</p>
         <p>Полностью распакуйте архив и оставьте <code>_internal</code> рядом с <code>pluginconverter.exe</code>. EXE без подписи; Windows может показать SmartScreen. Перетащите проект на EXE для тихого преобразования или дважды щёлкните по нему, чтобы проверить изменения.</p>
-        <a class="btn" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-windows-x64.zip">Скачать Windows x64</a>
+        <a class="btn" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-windows-x64.zip"><svg class="platform-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1.5 4.5 10.6 3.2v8.4H1.5V4.5Zm10.3-1.5L22.5 1.5v10.1H11.8V3Zm-10.3 9.9h9.1v8.4l-9.1-1.3v-7.1Zm10.3 0h10.7v10.1l-10.7-1.5v-8.6Z"/></svg>Скачать Windows x64</a>
       </article>
       <article class="download">
-        <h3>macOS arm64</h3>
+        <h3><svg class="platform-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M11.182.008C11.148-.03 9.923.023 8.857 1.18c-1.066 1.156-.902 2.482-.878 2.516s1.52.087 2.475-1.258.762-2.391.728-2.43m3.314 11.733c-.048-.096-2.325-1.234-2.113-3.422s1.675-2.789 1.698-2.854-.597-.79-1.254-1.157a3.7 3.7 0 0 0-1.563-.434c-.108-.003-.483-.095-1.254.116-.508.139-1.653.589-1.968.607-.316.018-1.256-.522-2.267-.665-.647-.125-1.333.131-1.824.328-.49.196-1.422.754-2.074 2.237-.652 1.482-.311 3.83-.067 4.56s.625 1.924 1.273 2.796c.576.984 1.34 1.667 1.659 1.899s1.219.386 1.843.067c.502-.308 1.408-.485 1.766-.472.357.013 1.061.154 1.782.539.571.197 1.111.115 1.652-.105.541-.221 1.324-1.059 2.238-2.758q.52-1.185.473-1.282"/></svg>macOS arm64</h3>
         <p class="file">pluginconverter-1.0.0-macos-arm64.zip</p>
         <p>Только Apple Silicon. Подпись ad-hoc, без нотарификации. При первом запуске щёлкните по приложению правой кнопкой и выберите Open или разрешите запуск в «Системные настройки» &gt; «Конфиденциальность и безопасность» &gt; «Всё равно открыть». Перетащите проект на значок приложения или откройте приложение, чтобы проверить изменения.</p>
-        <a class="btn btn-quiet" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-macos-arm64.zip">Скачать macOS arm64</a>
+        <a class="btn" href="https://github.com/qo-on/pluginconverter/releases/download/v1.0.0/pluginconverter-1.0.0-macos-arm64.zip"><svg class="platform-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M11.182.008C11.148-.03 9.923.023 8.857 1.18c-1.066 1.156-.902 2.482-.878 2.516s1.52.087 2.475-1.258.762-2.391.728-2.43m3.314 11.733c-.048-.096-2.325-1.234-2.113-3.422s1.675-2.789 1.698-2.854-.597-.79-1.254-1.157a3.7 3.7 0 0 0-1.563-.434c-.108-.003-.483-.095-1.254.116-.508.139-1.653.589-1.968.607-.316.018-1.256-.522-2.267-.665-.647-.125-1.333.131-1.824.328-.49.196-1.422.754-2.074 2.237-.652 1.482-.311 3.83-.067 4.56s.625 1.924 1.273 2.796c.576.984 1.34 1.667 1.659 1.899s1.219.386 1.843.067c.502-.308 1.408-.485 1.766-.472.357.013 1.061.154 1.782.539.571.197 1.111.115 1.652-.105.541-.221 1.324-1.059 2.238-2.758q.52-1.185.473-1.282"/></svg>Скачать macOS arm64</a>
       </article>
     </div>
     <p class="footnote">Исходный код, портативный CLI и контрольные суммы находятся на <a href="https://github.com/qo-on/pluginconverter/releases/tag/v1.0.0">странице релиза</a>. Инструкция: <a href="https://github.com/qo-on/pluginconverter/blob/main/README.ru.md">README по-русски</a>. Плагины и FL Studio не входят в комплект.</p>

@@ -96,6 +96,7 @@ PLUGIN_PROCESS = CFUNCTYPE(c_int32, POINTER(clap_plugin_t), c_void_p)
 PLUGIN_GET_EXTENSION = CFUNCTYPE(c_void_p, POINTER(clap_plugin_t), c_char_p)
 PLUGIN_ON_MAIN_THREAD = CFUNCTYPE(None, POINTER(clap_plugin_t))
 clap_plugin_t._fields_ = [
+    ('desc', POINTER(clap_plugin_descriptor_t)),
     ('plugin_data', c_void_p),
     ('init', PLUGIN_INIT),
     ('destroy', PLUGIN_DESTROY),

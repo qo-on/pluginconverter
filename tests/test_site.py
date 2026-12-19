@@ -19,8 +19,8 @@ TEXT_SUFFIXES = {".html", ".css", ".js", ".txt", ".svg"}
 EXCLUDED_DIRS = {"fonts"}
 
 BUTTON_LABELS = {
-    "en": {"data-theme-toggle": "Dark theme", "data-matrix-toggle": "Matrix motion"},
-    "ru": {"data-theme-toggle": "Тёмная тема", "data-matrix-toggle": "Движение матрицы"},
+    "en": {"data-theme-toggle": "Dark theme"},
+    "ru": {"data-theme-toggle": "Тёмная тема"},
 }
 
 REQUIRED_EN = (
@@ -74,8 +74,10 @@ OBSOLETE = (
     "has-wordmark",
     "sign-word",
     "Set in Inter",
-    "four-level pixel matrix",
-    "four-level matrix",
+        "four-level pixel matrix",
+        "four-level matrix",
+    "Matrix motion",
+    "Движение матрицы",
     "Dubias falls behind",
     "Набрано Inter",
     "sign-foot",
@@ -291,6 +293,12 @@ class SiteTests(unittest.TestCase):
             self.assertEqual(image.get("fetchpriority"), "high")
             self.assertNotEqual(image.get("loading"), "lazy")
             self.assertTrue(image["src"].endswith("assets/desktop-window.png"))
+            icons = page.classes.get("platform-icon", [])
+            self.assertEqual(len(icons), 6, language)
+            for tag, attrs in icons:
+                self.assertEqual(tag, "svg")
+                self.assertEqual(attrs.get("aria-hidden"), "true")
+                self.assertEqual(attrs.get("focusable"), "false")
             self.assertIn("shot", page.classes)
             figure = page.classes["shot"][0][1]
             self.assertIn("figure", [tag for tag, _ in page.classes.get("shot", [])])
@@ -341,7 +349,7 @@ class SiteTests(unittest.TestCase):
 
     def test_buttons_and_controls(self):
         for language, page in self.pages.items():
-            self.assertEqual(len(page.buttons), 2, language)
+            self.assertEqual(len(page.buttons), 1, language)
             labels = {}
             for attrs, text in page.buttons:
                 self.assertEqual(attrs.get("type"), "button")
@@ -352,17 +360,16 @@ class SiteTests(unittest.TestCase):
                 labels[controls[0]] = text
             self.assertEqual(labels, BUTTON_LABELS[language])
             raw = self.texts[language]
-            for forbidden in ("data-pause-label", "data-play-label", "data-replay-label", "onclick=", "setInterval"):
-                self.assertNotIn(forbidden, raw)
+        for forbidden in ("data-matrix-toggle", "data-pause-label", "data-play-label", "data-replay-label", "onclick=", "setInterval"):
+            self.assertNotIn(forbidden, raw)
         self.assertNotIn("http://", self.js)
         self.assertNotIn("https://", self.js)
         self.assertNotIn("http://", self.css)
         self.assertNotIn("https://", self.css)
         self.assertNotIn("setInterval", self.js)
         self.assertIn("button.hidden = false", self.js)
-        self.assertIn('toggle.hidden = reducedMotion.matches', self.js)
         self.assertIn("prefers-reduced-motion: reduce", self.css)
-        self.assertIn(".motion-toggle", self.css)
+        self.assertNotIn("motion-toggle", self.css)
 
     def test_hero_text_and_matrix_script(self):
         for language, page in self.pages.items():
@@ -391,9 +398,9 @@ class SiteTests(unittest.TestCase):
         self.assertIn("rainValue(col, row, cols, rows, time, seed, false)", self.js)
         self.assertIn("quantized = true", self.js)
         self.assertIn("const STILL_TIME = 3.7;", self.js)
-        self.assertIn("requestAnimationFrame", self.js)
-        self.assertIn("IntersectionObserver", self.js)
         self.assertIn("ResizeObserver", self.js)
+        self.assertIn("MutationObserver", self.js)
+        self.assertIn("requestAnimationFrame", self.js)
         self.assertIn("visibilitychange", self.js)
         self.assertIn('matchMedia("(prefers-reduced-motion: reduce)")', self.js)
         self.assertIn("--ink", self.js)
@@ -420,6 +427,9 @@ class SiteTests(unittest.TestCase):
         self.assertIn("cursor: not-allowed", css)
         self.assertNotIn("backdrop-filter", css)
         self.assertIn(".hero-matrix", css)
+        self.assertRegex(css, r"\.hero-matrix\s*\{[^}]*max-width:\s*none;[^}]*\}")
+        self.assertRegex(css, r"\.hero-matrix\s*\{[^}]*z-index:\s*0;[^}]*\}")
+        self.assertRegex(css, r"\.hero-inner\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*1;[^}]*\}")
         self.assertIn("mask-image: linear-gradient", css)
         self.assertNotIn(".sign-matrix", css)
         self.assertNotIn(".sign-wrap", css)
@@ -457,6 +467,17 @@ class SiteTests(unittest.TestCase):
             ratio = contrast(tokens[selector][first], tokens[selector][second])
             self.assertGreaterEqual(ratio, minimum, f"{selector} {first}/{second} = {ratio:.2f}")
         self.assertIn("scroll-padding-top", css)
+        self.assertIn("min-height: 44px", css)
+        self.assertRegex(css, r"\.hero-actions\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);")
+        self.assertRegex(css, r"\.download \.btn\s*\{[^}]*width:\s*16rem;[^}]*")
+        self.assertIn("margin-top: auto", css)
+        narrow_media = css[css.index("@media (max-width: 54rem)"):css.index("@media (max-width: 46rem)")]
+        self.assertIn(".download .btn {\n    width: 100%;", narrow_media)
+        self.assertIn(".platform-icon", css)
+        self.assertNotIn("btn-quiet", css)
+        self.assertRegex(css, r"\.lang a\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;")
+        self.assertRegex(css, r"\.menu nav a\s*\{[^}]*min-height:\s*44px;")
+        self.assertRegex(css, r"@media \(max-width: 46rem\)\s*\{\s*html\s*\{\s*scroll-padding-top:\s*10rem;")
         self.assertIn("overflow-wrap: break-word", css)
         self.assertIn(".state-ok", css)
         self.assertIn(".state-wait", css)
@@ -486,6 +507,10 @@ class SiteTests(unittest.TestCase):
         ru_row = re.search(r"<th scope=\"row\">VST3 в AU</th>(.*?)</tr>", self.texts["ru"], flags=re.S).group(1)
         self.assertNotIn("Проверено", ru_row)
         self.assertIn("Условно", ru_row)
+        en_clap_row = re.search(r"<th scope=\"row\">VST3 to CLAP</th>(.*?)</tr>", self.texts["en"], flags=re.S).group(1)
+        self.assertIn("Verified", en_clap_row)
+        ru_clap_row = re.search(r"<th scope=\"row\">VST3 в CLAP</th>(.*?)</tr>", self.texts["ru"], flags=re.S).group(1)
+        self.assertIn("Проверено", ru_clap_row)
         for language, text in self.texts.items():
             self.assertNotIn("Подтверждено", text)
         self.assertNotIn("audio-equivalence is proven", self.texts["en"])
@@ -493,7 +518,15 @@ class SiteTests(unittest.TestCase):
             external = [anchor["href"] for anchor in page.anchors if anchor.get("href", "").startswith("https://")]
             self.assertTrue(external)
             for href in external:
-                self.assertTrue(href.startswith("https://github.com/qo-on/pluginconverter"), href)
+                self.assertTrue(
+                    href.startswith("https://github.com/qo-on/pluginconverter")
+                    or href == "https://www.scanrepo.dev/scan/github/qo-on/pluginconverter",
+                    href,
+                )
+            self.assertIn("https://www.scanrepo.dev/scan/github/qo-on/pluginconverter", external)
+            self.assertIn("139a78f", self.texts[language])
+        self.assertIn("point-in-time heuristic scan, not a guarantee", self.texts["en"])
+        self.assertIn("а не гарантия безопасности", self.texts["ru"])
 
     def test_text_files_clean(self):
         files = [path for path in SITE.rglob("*")

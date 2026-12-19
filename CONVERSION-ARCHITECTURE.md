@@ -6,7 +6,7 @@ On Windows x64 the packaged `pluginconverter.exe` desktop app, silent drag-and-d
 
 On macOS arm64 the packaged `pluginconverter.app` provides the same review window and policy. Dropping `.flp`, `.fst` or `.zip` onto the app icon is a silent convert-and-quit flow; launching the app manually opens the review window. The portable CLI and source run on both platforms.
 
-Directions verified on Windows x64: CLAP → VST3, AU → VST3 and VST3 → CLAP. On macOS arm64 the same probe-based directions are implemented and have native arm64 round-trip tests in the macOS CI test job (tests/test_macos_native.py; the Audio Unit check skips where the runner exposes no system Audio Unit), verification pending. VST3 → AU is macOS arm64 only and offered only when the AU probe ClassInfo state round-trip succeeds at runtime (fail closed); it is not claimed as verified. VST3 → AU is not offered on Windows. Not offered: VST3 → VST2, CLAP → AU, AU → CLAP, AUv3, AAX and LV2.
+Directions verified on Windows x64: CLAP → VST3, AU → VST3 and VST3 → CLAP. On macOS arm64 the native fixture and worker transfer verify VST3 → CLAP; CLAP → VST3 and AU → VST3 still require installed target plugins. The Audio Unit check skips where the runner exposes no system Audio Unit. VST3 → AU is macOS arm64 only and offered only when the AU probe ClassInfo state round-trip succeeds at runtime (fail closed); it is not claimed as verified. VST3 → AU is not offered on Windows. Not offered: VST3 → VST2, CLAP → AU, AU → CLAP, AUv3, AAX and LV2.
 
 Inspection and planning can cover several FLP files in one ZIP. Relinking and preset export each require exactly one FLP, either standalone or in a ZIP.
 
@@ -14,10 +14,10 @@ Inspection and planning can cover several FLP files in one ZIP. Relinking and pr
 
 | Direction | Windows x64 | macOS arm64 |
 | --- | --- | --- |
-| CLAP → VST3 | Verified | Implemented; native arm64 round-trip test in the macOS CI test job, verification pending |
-| AU → VST3 | Verified | Implemented; native arm64 probe round-trip test in the macOS CI test job, verification pending |
-| VST3 → CLAP | Verified | Implemented; native arm64 round-trip test in the macOS CI test job, verification pending |
-| VST3 → AU | Not offered | Conditional: offered only when the AU probe ClassInfo state round-trip succeeds at runtime (fail closed); native arm64 round-trip test in the macOS CI test job, verification pending |
+| CLAP → VST3 | Verified | Implemented; an installed target is required for runtime readback |
+| AU → VST3 | Verified | Implemented; an installed target is required for runtime readback |
+| VST3 → CLAP | Verified | Implemented; the macOS CI fixture and worker transfer pass, while real third-party targets still need local verification |
+| VST3 → AU | Not offered | Conditional: offered only when the AU probe ClassInfo state round-trip succeeds at runtime (fail closed); the built-in AU check skips when no system Audio Unit is registered |
 | VST3 → VST2 | Not offered | Not offered |
 
 "Verified" on Windows x64 means the direction ships with installed-plugin readback or offline adapter checks and was exercised there. It covers the state transfer, not audio equivalence.
@@ -66,7 +66,7 @@ JUCE VST3 trailer normalization: VST3 `getState` appends 8 zero bytes, private d
 
 VST3 → AU is macOS arm64 only and fails closed. `au_probe.py` uses `ctypes` with CoreFoundation and AudioToolbox: `AudioComponentFindNext`, `AudioComponentInstanceNew`, `AudioUnitGetProperty`, `AudioUnitSetProperty` and `AudioComponentInstanceDispose`, with `kAudioUnitProperty_ClassInfo = 0` on the Global scope, element 0. The template-driven transfer reads the ClassInfo property list, replaces the payload under the key `jucePluginState` of a JUCE AU (or `data` otherwise) with the VST3 component bytes after stripping the JUCE 8 VST3 private trailer (8 zero bytes + private data + int64 size + `JUCEPrivateData`, with optional `JUCE_VST3_CAN_REPLACE_VST2` handling), sets the property, reads it back, serializes the plist and extracts the payload again with the same rule. Only exact equality accepts the transfer.
 
-The AU wrapper gets field 53 = `struct.pack('<IQ', 0, len(plist)) + plist` and the keyset `{50, 52, 53, 54}`; fields 55, 56, 57 and 58 are absent from the converted wrapper. Field 52 must match the plist: `struct.pack('<4I', manufacturer, type, subtype, 0)` with big-endian FourCC integers. Field 50 kind is 10 iff the type is `aumu`, otherwise 9. The probe and transfer run only on macOS arm64; Windows never performs this path. The direction is offered only when the runtime round-trip succeeds; a native arm64 round-trip test (tests/test_macos_native.py: compiled CLAP fixture and, when the runner registers one, a built-in CoreAudio Audio Unit) runs in the macOS CI test job (the built-in Audio Unit check skips where the runner exposes none) and its verification is pending.
+The AU wrapper gets field 53 = `struct.pack('<IQ', 0, len(plist)) + plist` and the keyset `{50, 52, 53, 54}`; fields 55, 56, 57 and 58 are absent from the converted wrapper. Field 52 must match the plist: `struct.pack('<4I', manufacturer, type, subtype, 0)` with big-endian FourCC integers. Field 50 kind is 10 iff the type is `aumu`, otherwise 9. The probe and transfer run only on macOS arm64; Windows never performs this path. The direction is offered only when the runtime round-trip succeeds. The native CI job attempts the built-in Audio Unit check and skips when no system Audio Unit is registered.
 
 AU target discovery reads the Components roots and `Info.plist` entries with type in `{aufx, aumf, aumu}`. Role is derived (`aumu` → Generators, `aufx`/`aumf` → Effects), and a candidate needs a normalized product name (vendor prefix stripped), matching role, uniqueness and an arm64 executable slice. The AU vendor is the manufacturer FourCC and is never compared to the VST3 vendor name.
 
@@ -80,9 +80,9 @@ Not offered. VST2 remains a same-format source for path repair only. No VST2 tar
 
 | Capability | Windows x64 | macOS arm64 |
 | --- | --- | --- |
-| VST3 probe (installed VST3 readback) | Yes | Yes, targeted; macOS CI test job runs the native probe suite, verification pending |
-| CLAP probe (installed CLAP readback) | Yes | Yes, targeted; macOS CI test job compiles tests/native/clap_fixture.c and runs the round-trip, verification pending |
-| AU readback and VST3 → AU target | No | Runtime-gated: only when the AU probe ClassInfo round-trip succeeds; macOS CI test job runs the built-in Audio Unit ClassInfo round-trip when the runner exposes one (skipped otherwise), verification pending |
+| VST3 probe (installed VST3 readback) | Yes | Yes, targeted; no real third-party VST3 target is exercised by the native fixture job |
+| CLAP probe (installed CLAP readback) | Yes | Yes, targeted; the macOS CI job compiles tests/native/clap_fixture.c and passes the fixture round-trip and VST3 to CLAP worker transfer |
+| AU readback and VST3 → AU target | No | Runtime-gated: only when the AU probe ClassInfo round-trip succeeds; macOS CI attempts the built-in Audio Unit ClassInfo round-trip and skips when none is registered |
 | Same-format repair (VST3, VST2, CLAP, AU component) | Yes | Yes |
 
 Platform capability (`win32` x64 or `darwin` arm64) replaces the earlier platform guard in `preset_transfer` and `vst3_probe`. The GUI takes `readback_available` from the plan (or calls `pluginconverter.readback_available()`) and passes it to `gui_model.build_jobs`, which blocks probe conversions when readback is unavailable.

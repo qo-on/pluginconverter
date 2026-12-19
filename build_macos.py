@@ -152,6 +152,13 @@ def _default_inter_license():
     return 'The Inter font is licensed under the SIL Open Font License, Version 1.1.'
 
 
+def _default_project_license():
+    text = _read_text(ROOT / 'LICENSE')
+    if not text:
+        raise FileNotFoundError(f'The project license is required for the macOS package: {ROOT / "LICENSE"}')
+    return text
+
+
 def _default_dubias():
     text = _read_text(ROOT / 'site' / 'assets' / 'THIRD-PARTY-DUBIAS.txt')
     if text:
@@ -159,13 +166,16 @@ def _default_dubias():
     return _DUBIAS_NOTICE.strip()
 
 
-def notices_text(python_license=None, pyinstaller_copying=None, inter_license=None, dubias=None):
+def notices_text(python_license=None, pyinstaller_copying=None, inter_license=None, dubias=None,
+                 project_license=None):
     """Assemble the third-party notices shipped as THIRD-PARTY.txt."""
     sections = [
         ('CPython and bundled libraries', python_license if python_license is not None else _default_python_license()),
         ('PyInstaller bootloader', pyinstaller_copying if pyinstaller_copying is not None else _default_pyinstaller_copying()),
         ('Inter font', inter_license if inter_license is not None else _default_inter_license()),
         ('Dubias rain pixel effect', dubias if dubias is not None else _default_dubias()),
+        ('pluginconverter project license (GNU GPL v2)',
+         project_license if project_license is not None else _default_project_license()),
     ]
     parts = ['pluginconverter third-party notices']
     for title, body in sections:
@@ -327,6 +337,8 @@ def _smoke(exe, work):
         raise RuntimeError(f'Unexpected --version output: {outputs["--version"]!r}')
     if 'PyInstaller bootloader' not in outputs['--licenses']:
         raise RuntimeError('The bundled --licenses output is missing the PyInstaller notice')
+    if _default_project_license() not in outputs['--licenses']:
+        raise RuntimeError('The bundled --licenses output is missing the pluginconverter GPL v2 license')
     if 'export-saturn' not in outputs['--help']:
         raise RuntimeError('The bundled --help output is missing the command list')
     if 'self-test ok' not in outputs['--self-test']:

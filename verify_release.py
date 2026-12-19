@@ -12,12 +12,19 @@ from build_release import CORE, EXTRAS, TESTS
 from pluginconverter import VERSION
 
 
+def contains_project_license(notices, project_license):
+    """Check complete UTF-8 license text across platform newline conventions."""
+    normalize = lambda data: data.replace(b'\r\n', b'\n')
+    return normalize(project_license) in normalize(notices)
+
+
 def verify(folder):
     folder = folder.resolve()
     source = folder / 'pluginconverter-source.zip'
     windows = folder / f'pluginconverter-{VERSION}-windows-x64.zip'
     portable = folder / 'pluginconverter.pyz'
     sums = folder / 'SHA256SUMS.txt'
+    project_license = (Path(__file__).resolve().parent / 'LICENSE').read_bytes()
     assets = (windows, portable, source)
     if set(folder.iterdir()) - {sums} != set(assets):
         raise ValueError('Use a clean folder containing only the three expected packages.')
@@ -36,10 +43,14 @@ def verify(folder):
                     expected.update(f'pluginconverter/tests/{p}.py' for p in TESTS)
                     if set(names) != expected:
                         raise ValueError('Unexpected source files')
+                    if archive.read('pluginconverter/LICENSE') != project_license:
+                        raise ValueError('The source archive has an unexpected project license')
                     archive.extractall(root / 'source')
                 elif file == portable:
-                    if set(names) != {*CORE, '__main__.py'}:
+                    if set(names) != {*CORE, 'LICENSE', '__main__.py'}:
                         raise ValueError('Unexpected portable files')
+                    if archive.read('LICENSE') != project_license:
+                        raise ValueError('The portable CLI has an unexpected project license')
                 else:
                     allowed = {'pluginconverter/pluginconverter.exe',
                                'pluginconverter/START-HERE.txt', 'pluginconverter/THIRD-PARTY.txt'}
@@ -49,6 +60,9 @@ def verify(folder):
                         raise ValueError('The Windows edition must run without a separate Python application')
                     if not allowed.issubset(names) or any(n not in allowed and not n.startswith('pluginconverter/_internal/') for n in names):
                         raise ValueError('Unexpected Windows files')
+                    notices = archive.read('pluginconverter/THIRD-PARTY.txt')
+                    if not contains_project_license(notices, project_license):
+                        raise ValueError('The Windows edition is missing the pluginconverter GPL v2 license')
                     archive.extractall(root / 'windows')
         smoke = root / 'source' / 'pluginconverter' / 'tests' / 'check_release.py'
         for command in (portable, root / 'windows' / 'pluginconverter' / 'pluginconverter.exe'):
