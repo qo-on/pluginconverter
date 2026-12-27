@@ -39,6 +39,13 @@ REQUIRED_EN = (
     "Run installed plugins to verify saved settings (trusted projects only)",
     "Open Anyway",
     "still missing in every format",
+    "Animated handoff",
+    "From Finder to Windows",
+    "macOS Finder",
+    "Windows 11 Explorer",
+    "exampleproject.zip",
+    "exampleproject - VST3.zip",
+    "Replay animation",
     "pluginconverter is an independent tool. Not affiliated with or endorsed by Image-Line. FL Studio is a trademark of Image-Line Software.",
 )
 REQUIRED_RU = (
@@ -57,6 +64,13 @@ REQUIRED_RU = (
     "Это не проверка звучания",
     "Всё равно открыть",
     "Run installed plugins to verify saved settings (trusted projects only)",
+    "Анимированный переход",
+    "Из Finder в Windows",
+    "macOS Finder",
+    "Windows 11 Explorer",
+    "exampleproject.zip",
+    "exampleproject - VST3.zip",
+    "Повторить анимацию",
     "pluginconverter: независимый инструмент. Не связан с Image-Line и не одобрен ею. FL Studio: товарный знак Image-Line Software.",
 )
 OBSOLETE = (
@@ -309,7 +323,7 @@ class SiteTests(unittest.TestCase):
         self.assertTrue(DUBIAS.is_file())
 
     def test_structure_and_language_parity(self):
-        expected_ids = ["hero", "what", "formats", "trust", "download"]
+        expected_ids = ["hero", "handoff", "what", "formats", "trust", "download"]
         for language, page in self.pages.items():
             tags = [tag for tag, _ in page.events]
             self.assertEqual(tags.count("main"), 1)
@@ -349,16 +363,18 @@ class SiteTests(unittest.TestCase):
 
     def test_buttons_and_controls(self):
         for language, page in self.pages.items():
-            self.assertEqual(len(page.buttons), 1, language)
+            self.assertEqual(len(page.buttons), 2, language)
             labels = {}
             for attrs, text in page.buttons:
                 self.assertEqual(attrs.get("type"), "button")
                 self.assertIn("hidden", attrs)
-                self.assertEqual(attrs.get("aria-pressed"), "false")
                 controls = [key for key in attrs if key.startswith("data-")]
                 self.assertEqual(len(controls), 1)
+                if "data-theme-toggle" in attrs:
+                    self.assertEqual(attrs.get("aria-pressed"), "false")
                 labels[controls[0]] = text
-            self.assertEqual(labels, BUTTON_LABELS[language])
+            self.assertEqual(labels["data-theme-toggle"], BUTTON_LABELS[language]["data-theme-toggle"])
+            self.assertEqual(labels["data-handoff-replay"], "Replay animation" if language == "en" else "Повторить анимацию")
             raw = self.texts[language]
         for forbidden in ("data-matrix-toggle", "data-pause-label", "data-play-label", "data-replay-label", "onclick=", "setInterval"):
             self.assertNotIn(forbidden, raw)
@@ -412,6 +428,43 @@ class SiteTests(unittest.TestCase):
         self.assertNotIn("FPS = 24", self.js)
         self.assertNotIn("setInterval", self.js)
         self.assertNotIn("has-wordmark", self.js)
+
+    def test_handoff_animation_markup_and_script(self):
+        for language, page in self.pages.items():
+            self.assertIn("handoff", page.ids, language)
+            self.assertEqual(len(page.classes.get("handoff-stage", [])), 1, language)
+            self.assertEqual(len(page.classes.get("handoff-scene", [])), 1, language)
+            self.assertEqual(len(page.classes.get("finder-window", [])), 1, language)
+            self.assertEqual(len(page.classes.get("explorer-window", [])), 1, language)
+            self.assertEqual(len(page.classes.get("app-window", [])), 1, language)
+            self.assertEqual(len(page.classes.get("handoff-tooltip", [])), 1, language)
+            self.assertEqual(len(page.classes.get("handoff-target-file", [])), 1, language)
+            self.assertEqual(len(page.classes.get("handoff-ghost", [])), 1, language)
+            self.assertEqual(len(page.classes.get("handoff-output", [])), 1, language)
+            self.assertEqual(len(page.classes.get("tooltip-formats", [])), 1, language)
+            scene = page.classes["handoff-scene"][0][1]
+            self.assertEqual(scene.get("role"), "img", language)
+            self.assertIn("exampleproject.zip", scene.get("aria-label", ""), language)
+            self.assertIn("exampleproject - VST3.zip", scene.get("aria-label", ""), language)
+            self.assertIn("macOS Finder", scene.get("aria-label", ""), language)
+            self.assertIn("Windows 11 Explorer", scene.get("aria-label", ""), language)
+            for code in (".au", ".vst2", ".clap", ".vst3"):
+                self.assertIn(code, self.texts[language])
+            self.assertIn("exampleproject.zip", self.texts[language])
+            self.assertIn("exampleproject - VST3.zip", self.texts[language])
+        self.assertIn("data-handoff-stage", self.texts["en"])
+        self.assertIn("data-handoff-replay", self.texts["en"])
+        self.assertIn("initHandoff", self.js)
+        self.assertIn("data-handoff-stage", self.js)
+        self.assertIn("prefers-reduced-motion: reduce", self.js)
+        self.assertIn("setTimeout", self.js)
+        self.assertIn("ResizeObserver", self.js)
+        self.assertIn("handoff-flight", self.css)
+        self.assertIn("handoff-output-in", self.css)
+        self.assertIn("is-armed", self.css)
+        self.assertIn(".handoff-replay:focus-visible", self.css)
+        self.assertIn("@media (prefers-reduced-motion: reduce)", self.css)
+        self.assertNotIn("handoff", self.js.split("// rain-core:start", 1)[1].split("// rain-core:end", 1)[0])
 
     def test_css_quality_and_contrast(self):
         css = self.css
@@ -474,6 +527,9 @@ class SiteTests(unittest.TestCase):
         narrow_media = css[css.index("@media (max-width: 54rem)"):css.index("@media (max-width: 46rem)")]
         self.assertIn(".download .btn {\n    width: 100%;", narrow_media)
         self.assertIn(".platform-icon", css)
+        self.assertIn(".handoff-stage", css)
+        self.assertIn("@keyframes handoff-flight", css)
+        self.assertIn('prefers-reduced-motion: reduce', css)
         self.assertNotIn("btn-quiet", css)
         self.assertRegex(css, r"\.lang a\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;")
         self.assertRegex(css, r"\.menu nav a\s*\{[^}]*min-height:\s*44px;")

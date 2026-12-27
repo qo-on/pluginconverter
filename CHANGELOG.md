@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Website: added an illustrative handoff animation. `exampleproject.zip` starts in a macOS Finder window with a tooltip listing its `.au`, `.vst2`, `.clap`, and `.vst3` plugin states, moves fluidly to Windows 11 Explorer, drops into the pluginconverter review window, and produces `exampleproject - VST3.zip` while the original stays untouched. The sequence runs when the section enters view, offers a replay control, and uses a static final frame under `prefers-reduced-motion`.
+
 ## 1.0.0
 
 - Directions: CLAP to VST3 and AU to VST3 remain verified on Windows x64. VST3 to CLAP is added on Windows x64 and macOS arm64, using installed CLAP readback through a stdlib ctypes CLAP probe; the compiled CLAP fixture and VST3 to CLAP worker transfer pass in macOS CI. CLAP to VST3 and AU to VST3 still require installed target plugins. VST3 to AU is macOS arm64 only and is offered only when the AU probe ClassInfo state round-trip succeeds at runtime (fail closed); it is not described as verified and is not offered on Windows. VST3 to VST2 is not offered; VST2 remains a same-format source for path repair only. CLAP to AU, AU to CLAP, AUv3, AAX and LV2 are not offered.

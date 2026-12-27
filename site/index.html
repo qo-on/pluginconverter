@@ -88,6 +88,144 @@ var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("co
     </div>
   </section>
 
+  <section class="handoff wrap" id="handoff" aria-labelledby="handoff-title">
+    <div class="handoff-head">
+      <div>
+        <p class="specimen-label">Animated handoff</p>
+        <h2 id="handoff-title">From Finder to Windows</h2>
+      </div>
+      <p class="handoff-intro">A mixed-format project crosses from macOS to Windows 11. pluginconverter reviews the changes, converts what it can verify, and writes a new VST3 copy while the original stays untouched.</p>
+    </div>
+
+    <figure class="handoff-stage" data-handoff-stage>
+      <div class="handoff-topline">
+        <span class="handoff-tag">Workflow</span>
+        <span class="handoff-route">macOS Finder <span>→</span> Windows 11 Explorer <span>→</span> pluginconverter</span>
+      </div>
+
+      <div class="handoff-scene" data-handoff-scene role="img" aria-label="Illustrative animation. exampleproject.zip, a project archive with .au, .vst2, .clap and .vst3 plugin states, is dragged from macOS Finder to Windows 11 Explorer, then dropped into pluginconverter. A new exampleproject - VST3.zip copy appears; the original stays untouched.">
+        <svg class="handoff-defs" width="0" height="0" aria-hidden="true" focusable="false">
+          <defs>
+            <symbol id="archive-file-icon" viewBox="0 0 64 74">
+              <path d="M11 6h27l15 15v47H11z" fill="#F7F4EC" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+              <path d="M38 6v15h15" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+              <rect x="24" y="17" width="10" height="40" fill="currentColor"/>
+              <path d="M24 23h10M24 29h10M24 35h10M24 41h10M24 47h10" stroke="#F7F4EC" stroke-width="1.5"/>
+              <rect x="26.5" y="36" width="5" height="9" rx="2" fill="#B73C17"/>
+            </symbol>
+          </defs>
+        </svg>
+
+        <div class="os-window finder-window" aria-hidden="true">
+          <div class="os-bar finder-bar">
+            <span class="finder-lights"><i></i><i></i><i></i></span>
+            <span class="os-title">Finder</span>
+            <span class="os-bar-note">Desktop</span>
+          </div>
+          <div class="finder-body">
+            <div class="finder-side">
+              <span class="os-side-head">Favorites</span>
+              <span class="os-side-item is-active"><i class="os-dot"></i>Desktop</span>
+              <span class="os-side-item"><i class="os-dot"></i>Documents</span>
+              <span class="os-side-item"><i class="os-dot"></i>Downloads</span>
+              <span class="os-side-item"><i class="os-dot"></i>Applications</span>
+            </div>
+            <div class="finder-main">
+              <div class="finder-crumbs"><span>Desktop</span><span>5 items</span></div>
+              <div class="file-tile finder-file" data-handoff-source-file>
+                <svg class="archive-icon" aria-hidden="true" focusable="false"><use href="#archive-file-icon"></use></svg>
+                <span class="file-tile-name">exampleproject.zip</span>
+                <span class="file-tile-meta">ZIP archive</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      <div class="handoff-tooltip">
+          <p class="tooltip-title">exampleproject.zip</p>
+          <p class="tooltip-sub">Contains plugin states</p>
+          <ul class="tooltip-formats">
+            <li><span class="format-code">.au</span><span>Audio Unit</span></li>
+            <li><span class="format-code">.vst2</span><span>VST2</span></li>
+            <li><span class="format-code">.clap</span><span>CLAP</span></li>
+            <li><span class="format-code">.vst3</span><span>VST3</span></li>
+          </ul>
+        </div>
+
+        <div class="os-window explorer-window" aria-hidden="true">
+          <div class="os-bar explorer-bar">
+            <span class="explorer-tab"><span class="win-mark"><i></i><i></i><i></i><i></i></span>exampleproject.zip</span>
+            <span class="explorer-actions"><i></i><i></i><i></i></span>
+          </div>
+          <div class="explorer-toolbar">
+            <span class="explorer-cmd">New</span>
+            <span class="explorer-cmd">Sort</span>
+            <span class="explorer-crumbs">This PC <span>›</span> Desktop</span>
+            <span class="explorer-search">Search</span>
+          </div>
+          <div class="explorer-body">
+            <div class="explorer-side">
+              <span class="os-side-head">Quick access</span>
+              <span class="os-side-item is-active"><i class="os-dot"></i>Desktop</span>
+              <span class="os-side-item"><i class="os-dot"></i>Downloads</span>
+              <span class="os-side-item"><i class="os-dot"></i>Documents</span>
+            </div>
+            <div class="explorer-main">
+              <span class="explorer-section">Local files</span>
+              <div class="file-tile explorer-file handoff-target-file" data-handoff-target-file>
+                <svg class="archive-icon" aria-hidden="true" focusable="false"><use href="#archive-file-icon"></use></svg>
+                <span class="file-tile-name">exampleproject.zip</span>
+                <span class="file-tile-meta">ZIP archive</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="os-window app-window" aria-hidden="true">
+          <div class="app-bar">
+            <span class="app-mark"><i></i><i></i><i></i></span>
+            <span class="app-title">pluginconverter</span>
+            <span class="app-bar-note">Review changes</span>
+          </div>
+          <div class="app-body">
+            <div class="app-drop" data-handoff-drop>
+              <span class="app-drop-mark">↓</span>
+              <span class="app-drop-label">Drop project</span>
+              <span class="app-drop-note">to review</span>
+            </div>
+            <div class="app-review">
+              <div class="app-row"><span class="app-check">✓</span><span class="app-code">.au</span><span class="app-op">→</span><span class="app-target">VST3</span></div>
+              <div class="app-row"><span class="app-check">✓</span><span class="app-code">.clap</span><span class="app-op">→</span><span class="app-target">VST3</span></div>
+              <div class="app-row"><span class="app-check">✓</span><span class="app-code">.vst2</span><span class="app-op">·</span><span class="app-row-note">Path repair</span></div>
+              <span class="app-save">Convert and save copy</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="handoff-output" data-handoff-output>
+          <svg class="archive-icon output-icon" aria-hidden="true" focusable="false"><use href="#archive-file-icon"></use></svg>
+          <div class="output-copy">
+            <span class="output-eyebrow">New copy</span>
+            <span class="output-name">exampleproject - VST3.zip</span>
+            <span class="output-note">Original untouched</span>
+          </div>
+          <span class="output-badge">VST3</span>
+        </div>
+
+        <div class="handoff-ghost" data-handoff-ghost aria-hidden="true">
+          <svg class="archive-icon" aria-hidden="true" focusable="false"><use href="#archive-file-icon"></use></svg>
+          <span class="ghost-name">exampleproject.zip</span>
+          <svg class="handoff-cursor" viewBox="0 0 24 28" aria-hidden="true" focusable="false"><path d="M4 2l15 13-7 .8 3.8 7.7-3 1.4-3.8-7.8L4 21z"/></svg>
+        </div>
+      </div>
+
+      <figcaption class="handoff-caption">
+        <span>Illustrative workflow. Only a verified conversion writes a new copy; the original stays untouched.</span>
+        <button class="handoff-replay" type="button" data-handoff-replay hidden>Replay animation</button>
+      </figcaption>
+    </figure>
+  </section>
+
   <section class="chapter wrap" id="what" aria-labelledby="what-title">
     <div class="chapter-head">
       <p class="chapter-no" aria-hidden="true">01</p>

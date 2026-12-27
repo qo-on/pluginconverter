@@ -220,7 +220,128 @@
     }).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
   }
 
+  function initHandoff() {
+    const stage = document.querySelector("[data-handoff-stage]");
+    if (!stage) return;
+    const scene = stage.querySelector("[data-handoff-scene]");
+    const source = stage.querySelector("[data-handoff-source-file]");
+    const target = stage.querySelector("[data-handoff-target-file]");
+    const drop = stage.querySelector("[data-handoff-drop]");
+    const ghost = stage.querySelector("[data-handoff-ghost]");
+    const replay = stage.querySelector("[data-handoff-replay]");
+    if (!scene || !source || !target || !drop || !ghost) return;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    const position = (element) => {
+      const sceneRect = scene.getBoundingClientRect();
+      const rect = element.getBoundingClientRect();
+      return {
+        x: Math.round(rect.left + rect.width / 2 - sceneRect.left - ghost.offsetWidth / 2),
+        y: Math.round(rect.top + rect.height / 2 - sceneRect.top - ghost.offsetHeight / 2),
+      };
+    };
+
+    const layout = () => {
+      const sourcePoint = position(source);
+      const targetPoint = position(target);
+      const dropPoint = position(drop);
+      const sceneRect = scene.getBoundingClientRect();
+      const arcX = Math.round((sourcePoint.x + targetPoint.x) / 2);
+      const arcY = Math.round(Math.min(sourcePoint.y, targetPoint.y) - Math.max(12, sceneRect.height * 0.07));
+      const targetLift = {
+        x: Math.round(targetPoint.x + sceneRect.width * 0.01),
+        y: Math.round(targetPoint.y - sceneRect.height * 0.015),
+      };
+      const midDropX = Math.round((targetPoint.x + dropPoint.x) / 2);
+      const midDropY = Math.round((targetPoint.y + dropPoint.y) / 2 - Math.max(8, sceneRect.height * 0.03));
+      const values = {
+        "--hx0": `${sourcePoint.x}px`,
+        "--hy0": `${sourcePoint.y}px`,
+        "--hx1": `${arcX}px`,
+        "--hy1": `${arcY}px`,
+        "--hx2": `${targetPoint.x}px`,
+        "--hy2": `${targetPoint.y}px`,
+        "--hx3": `${targetLift.x}px`,
+        "--hy3": `${targetLift.y}px`,
+        "--hx4": `${midDropX}px`,
+        "--hy4": `${midDropY}px`,
+        "--hx5": `${dropPoint.x}px`,
+        "--hy5": `${dropPoint.y}px`,
+      };
+      for (const [name, value] of Object.entries(values)) stage.style.setProperty(name, value);
+    };
+
+    let finishTimer = 0;
+    let started = false;
+
+    const play = () => {
+      if (reducedMotion.matches) {
+        stage.classList.remove("is-running");
+        stage.classList.remove("is-armed");
+        return;
+      }
+      layout();
+      window.clearTimeout(finishTimer);
+      stage.classList.remove("is-running");
+      stage.classList.add("is-armed");
+      // Force a reflow so the replay restarts the CSS animation reliably.
+      void stage.offsetWidth;
+      stage.classList.add("is-running");
+      if (replay) {
+        replay.hidden = false;
+        replay.disabled = true;
+      }
+      finishTimer = window.setTimeout(() => {
+        stage.classList.remove("is-running");
+        stage.classList.remove("is-armed");
+        if (replay) replay.disabled = false;
+      }, 7400);
+    };
+
+    layout();
+    if (!reducedMotion.matches) stage.classList.add("is-armed");
+    if (replay) {
+      replay.hidden = true;
+      replay.addEventListener("click", play);
+    }
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(layout).catch(() => {});
+    }
+    window.addEventListener("resize", layout);
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(() => {
+        layout();
+        if (stage.classList.contains("is-running")) play();
+      }).observe(scene);
+    }
+    if (typeof reducedMotion.addEventListener === "function") {
+      reducedMotion.addEventListener("change", () => {
+        if (reducedMotion.matches) {
+          stage.classList.remove("is-running");
+          stage.classList.remove("is-armed");
+          if (replay) replay.hidden = true;
+        } else {
+          play();
+        }
+      });
+    }
+    if (typeof IntersectionObserver === "function") {
+      const observer = new IntersectionObserver((entries) => {
+        const entry = entries[0];
+        if (entry && entry.isIntersecting && !started && !reducedMotion.matches) {
+          started = true;
+          play();
+          observer.disconnect();
+        }
+      }, { threshold: 0.3 });
+      observer.observe(stage);
+    } else if (!reducedMotion.matches) {
+      play();
+    }
+  }
+
   initTheme();
   initMenu();
   initMatrix();
+  initHandoff();
 })();
